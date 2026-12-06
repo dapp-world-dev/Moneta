@@ -1,52 +1,50 @@
-/* ==========================================================================
-   Moneta Design System: Revolut Wallet Inspired (Opsi B: Lime Modern + 5 Themes)
-   ========================================================================== */
+/* Moneta design tokens and responsive styles */
 
 :root {
   font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
   font-synthesis: none;
   color-scheme: light;
 
-  /* Modern (Default: Revolut crisp surfaces + Moneta electric lime accent) */
-  --bg: #f3f4f2;
+  --bg: #f2f4f0;
   --surface: #ffffff;
-  --surface-subtle: #eff1ed;
+  --surface-subtle: #ebeee8;
   --surface-hover: #f7f8f5;
-  --ink: #121514;
-  --ink-secondary: #373d3a;
-  --muted: #5c635f;
-  --line: #e4e7e2;
-  --line-strong: #cfd4cc;
-  --input-border: #767e79;
+  --ink: #0e0f0c;
+  --ink-secondary: #2e332c;
+  --muted: #454745;
+  --line: rgba(22, 51, 0, 0.12);
+  --line-strong: rgba(22, 51, 0, 0.24);
+  --input-border: #6d736a;
 
-  --accent: #c8f35b;
-  --accent-ink: #141a10;
-  --accent-strong: #4d7c0f;
-  --accent-soft: rgba(163, 224, 52, 0.22);
+  --accent: #9fe870;
+  --accent-ink: #163300;
+  --accent-strong: #163300;
+  --accent-soft: rgba(159, 232, 112, 0.28);
 
-  --btn-primary-bg: #151817;
+  --btn-primary-bg: #163300;
   --btn-primary-ink: #ffffff;
-  --btn-primary-hover: #282d2b;
+  --btn-primary-hover: #214a00;
 
   --hero-bg: #ffffff;
-  --hero-border: #e4e7e2;
-  --hero-ink: #121514;
-  --hero-muted: #5c635f;
+  --hero-border: rgba(22, 51, 0, 0.12);
+  --hero-ink: #0e0f0c;
+  --hero-muted: #454745;
 
-  --green: #15803d;
+  --green: #166534;
   --green-soft: #e6f6ec;
   --warn: #b45309;
   --warn-soft: #fef3e2;
   --danger: #c81e1e;
+  --danger-bg: #c81e1e;
   --danger-soft: #fdecec;
 
-  --radius-card: 22px;
+  --radius-card: 20px;
   --radius-panel: 18px;
   --radius-control: 12px;
-  --radius-pill: 999px;
+  --radius-pill: 9999px;
 
-  --shadow-card: 0 1px 2px rgba(16, 20, 18, 0.04), 0 6px 20px rgba(16, 20, 18, 0.03);
-  --shadow-popover: 0 14px 36px rgba(16, 20, 18, 0.12), 0 2px 6px rgba(16, 20, 18, 0.06);
+  --shadow-card: rgba(22, 51, 0, 0.06) 0px 0px 0px 1px, 0 2px 6px rgba(14, 15, 12, 0.03);
+  --shadow-popover: rgba(14, 15, 12, 0.1) 0px 0px 0px 1px, 0 10px 32px rgba(0, 0, 0, 0.14), 0 40px 40px rgba(0, 0, 0, 0.04);
 }
 
 :root[data-theme='dark'] {
@@ -81,10 +79,11 @@
   --warn: #f59e0b;
   --warn-soft: rgba(245, 158, 11, 0.14);
   --danger: #f87171;
+  --danger-bg: #b91c1c;
   --danger-soft: rgba(248, 113, 113, 0.14);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22);
-  --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.45);
+  --shadow-card: rgba(255, 255, 255, 0.06) 0px 0px 0px 1px, 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.48);
 }
 
 :root[data-theme='cool'] {
@@ -195,7 +194,6 @@
   --hero-muted: #595280;
 }
 
-/* Base Reset & Accessibility */
 *,
 *::before,
 *::after {
@@ -237,7 +235,9 @@ button {
 
 button:disabled,
 input:disabled,
-select:disabled {
+select:disabled,
+textarea:disabled,
+[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -272,7 +272,6 @@ textarea {
   top: 14px;
 }
 
-/* App Shell & Adaptive Sidebar */
 .app-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -424,7 +423,7 @@ textarea {
 
 .alert-badge {
   margin-left: auto;
-  background: var(--danger);
+  background: var(--danger-bg);
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
@@ -488,7 +487,6 @@ textarea {
   color: var(--danger);
 }
 
-/* Main Column & Topbar */
 .main-column {
   flex: 1;
   min-width: 0;
@@ -548,7 +546,7 @@ textarea {
   display: grid;
   place-items: center;
   color: var(--ink-secondary);
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 
 .icon-button.sm {
@@ -556,13 +554,21 @@ textarea {
   height: 34px;
 }
 
-.icon-button:hover,
+.icon-button:hover:not(:disabled),
 .icon-button.is-open {
   background: var(--surface-subtle);
   color: var(--ink);
 }
 
-.icon-button.danger:hover {
+.icon-button:active:not(:disabled),
+.collapse-btn:active:not(:disabled),
+.profile-chip:active:not(:disabled),
+.breadcrumb-link:active:not(:disabled),
+.password-toggle:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.icon-button.danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -621,7 +627,6 @@ textarea {
   height: 32px;
 }
 
-/* Popovers */
 .popover-anchor {
   position: relative;
 }
@@ -803,7 +808,6 @@ textarea {
   background: var(--danger-soft);
 }
 
-/* Content Area & Headings */
 .content {
   width: 100%;
   max-width: 1320px;
@@ -858,10 +862,13 @@ textarea {
   flex-wrap: wrap;
 }
 
-/* Period Range Picker */
 .range-picker {
   display: grid;
   gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
 
 .range-picker-label {
@@ -871,6 +878,8 @@ textarea {
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
+  padding: 0;
+  margin-bottom: 4px;
 }
 
 .range-picker-controls {
@@ -913,7 +922,6 @@ textarea {
   font-size: 12px;
 }
 
-/* Buttons */
 .primary-button,
 .secondary-button,
 .danger-button {
@@ -947,17 +955,17 @@ textarea {
 
 .secondary-button {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--input-border);
   color: var(--ink);
 }
 
 .secondary-button:hover:not(:disabled) {
   background: var(--surface-subtle);
-  border-color: var(--line-strong);
+  border-color: var(--ink-secondary);
 }
 
 .danger-button {
-  background: var(--danger);
+  background: var(--danger-bg);
   color: #ffffff;
 }
 
@@ -967,7 +975,10 @@ textarea {
 
 .primary-button:active:not(:disabled),
 .secondary-button:active:not(:disabled),
-.danger-button:active:not(:disabled) {
+.danger-button:active:not(:disabled),
+.mini-primary:active:not(:disabled),
+.text-link:active:not(:disabled),
+.quick-chip:active:not(:disabled) {
   transform: scale(0.97);
 }
 
@@ -982,9 +993,10 @@ textarea {
   color: var(--btn-primary-ink);
   font-size: 12px;
   font-weight: 700;
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
-.mini-primary:hover {
+.mini-primary:hover:not(:disabled) {
   background: var(--btn-primary-hover);
 }
 
@@ -994,13 +1006,18 @@ textarea {
   font-weight: 700;
   padding: 6px 10px;
   border-radius: 8px;
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
-.text-link:hover {
+.text-link.sm {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+
+.text-link:hover:not(:disabled) {
   background: var(--accent-soft);
 }
 
-/* Segmented Control (Revolut Pill Switcher) */
 .segmented-control {
   display: inline-flex;
   background: var(--surface-subtle);
@@ -1037,7 +1054,6 @@ textarea {
   margin-bottom: 18px;
 }
 
-/* Revolut Wallet Hero Stage */
 .wallet-hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr);
@@ -1091,8 +1107,17 @@ textarea {
   font-weight: 800;
 }
 
-/* Sliding Eye Switch */
+/* Keep 44px button box for mobile touch targets while keeping track sleek */
 .eye-switch {
+  padding: 9px 0;
+  min-width: 48px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eye-switch-track {
   position: relative;
   width: 48px;
   height: 26px;
@@ -1105,9 +1130,13 @@ textarea {
   transition: background 0.22s ease, border-color 0.22s ease;
 }
 
-.eye-switch.is-hidden {
+.eye-switch.is-hidden .eye-switch-track {
   background: var(--surface-subtle);
-  border-color: var(--line-strong);
+  border-color: var(--input-border);
+}
+
+.eye-switch:active:not(:disabled) .eye-switch-track {
+  transform: scale(0.96);
 }
 
 .eye-switch-thumb {
@@ -1193,7 +1222,6 @@ textarea {
   color: var(--hero-muted);
 }
 
-/* Signature Revolut Circular Quick Actions */
 .quick-actions-row {
   display: flex;
   gap: 18px;
@@ -1259,7 +1287,6 @@ textarea {
   border: 1.5px solid var(--surface);
 }
 
-/* Hero Side Cashflow Cards */
 .cashflow-side-stack {
   display: grid;
   gap: 14px;
@@ -1279,9 +1306,18 @@ textarea {
   transition: border-color 0.16s ease, transform 0.16s ease;
 }
 
-.flow-card:hover {
+.flow-card:hover:not(:disabled) {
   border-color: var(--line-strong);
   transform: translateY(-1px);
+}
+
+.flow-card:active:not(:disabled),
+.wallet-card:active:not(:disabled),
+.category-row:active:not(:disabled),
+.goal-item:active:not(:disabled),
+.theme-option:active:not(:disabled),
+.mobile-bottom-nav button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .flow-copy {
@@ -1319,7 +1355,6 @@ textarea {
   color: var(--ink);
 }
 
-/* Circular Semantic Category & Account Discs */
 .cat-disc,
 .account-disc {
   width: 40px;
@@ -1359,7 +1394,6 @@ textarea {
 :root[data-theme='dark'] .account-disc.type-ewallet { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
 :root[data-theme='dark'] .account-disc.type-cash { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
 
-/* Tactile Wallet Cards Strip */
 .section-block {
   margin-top: 26px;
   min-width: 0;
@@ -1370,7 +1404,15 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
+}
+
+.section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .section-bar h2 {
@@ -1437,6 +1479,7 @@ textarea {
 
 .wallet-card.add-card {
   border-style: dashed;
+  border-color: var(--input-border);
   background: transparent;
   box-shadow: none;
   place-items: center;
@@ -1463,7 +1506,6 @@ textarea {
   place-items: center;
 }
 
-/* Shared Surface Cards & Analytics Grid */
 .surface-card,
 .vault-card {
   background: var(--surface);
@@ -1588,7 +1630,6 @@ textarea {
 .income-dot { background: #16a34a; }
 .expense-dot { background: #ea580c; }
 
-/* Category Spending Bars */
 .category-bars {
   display: grid;
   gap: 6px;
@@ -1644,13 +1685,13 @@ textarea {
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: #84cc16;
+  background: #4d7c0f;
   transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.meter-fill.color-1 { background: #3b82f6; }
-.meter-fill.color-2 { background: #f59e0b; }
-.meter-fill.color-3 { background: #8b5cf6; }
+.meter-fill.color-1 { background: #2563eb; }
+.meter-fill.color-2 { background: #d97706; }
+.meter-fill.color-3 { background: #7c3aed; }
 
 .panel-footer-link {
   margin-top: 14px;
@@ -1670,7 +1711,6 @@ textarea {
   color: var(--ink);
 }
 
-/* Revolut Date-Grouped Activity Feed */
 .table-actions {
   display: flex;
   gap: 8px;
@@ -1791,6 +1831,10 @@ textarea {
   text-align: left;
 }
 
+.activity-main.static {
+  cursor: default;
+}
+
 .activity-copy {
   flex: 1;
   min-width: 0;
@@ -1823,6 +1867,10 @@ textarea {
   color: var(--green);
 }
 
+.activity-amount.transfer {
+  color: var(--ink-secondary);
+}
+
 .row-actions {
   display: inline-flex;
   gap: 2px;
@@ -1830,7 +1878,6 @@ textarea {
   flex-shrink: 0;
 }
 
-/* Goals Widget */
 .goal-widget-list {
   display: grid;
   gap: 10px;
@@ -1881,7 +1928,6 @@ textarea {
   color: var(--green);
 }
 
-/* Summary Bar & Vault Cards (Budgets, Goals, Accounts) */
 .summary-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -2026,13 +2072,20 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
   font-weight: 600;
 }
 
-/* Insights Page */
+.account-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 .donut-wrap {
   margin: 4px 0 12px;
 }
@@ -2111,7 +2164,6 @@ textarea {
   line-height: 1.5;
 }
 
-/* Empty, Loading & Error States */
 .empty-state {
   padding: 40px 20px;
   text-align: center;
@@ -2160,6 +2212,13 @@ textarea {
   gap: 18px;
 }
 
+.skeleton-status {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .skeleton-block {
   border-radius: var(--radius-card);
   background: var(--surface-subtle);
@@ -2171,7 +2230,6 @@ textarea {
 .skeleton-block.h-flow { height: 114px; }
 .skeleton-block.h-chart { height: 290px; }
 
-/* Modals & Theme Picker */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2192,6 +2250,7 @@ textarea {
   padding: 26px;
   box-shadow: var(--shadow-popover);
   max-height: 92vh;
+  max-height: 92dvh;
   overflow-y: auto;
   animation: popIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -2227,7 +2286,9 @@ textarea {
   margin-bottom: 14px;
 }
 
-.modal input,
+.modal > label input,
+.modal .form-grid input,
+.modal .transfer-route input,
 .modal select,
 .modal textarea {
   border: 1px solid var(--input-border);
@@ -2239,12 +2300,116 @@ textarea {
   resize: vertical;
 }
 
-.modal input:focus,
+.modal > label input:focus,
+.modal .form-grid input:focus,
+.modal .transfer-route input:focus,
 .modal select:focus,
 .modal textarea:focus {
   border-color: var(--accent-strong);
   box-shadow: 0 0 0 3px var(--accent-soft);
   outline: 2px solid transparent;
+}
+
+.currency-input-wrap {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  padding-left: 13px;
+  gap: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.currency-input-wrap:focus-within {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.currency-prefix {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.currency-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent;
+  padding: 11px 13px 11px 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  outline: 2px solid transparent;
+  color: var(--ink);
+}
+
+.transfer-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+.transfer-swap-btn {
+  margin-bottom: 16px;
+  border: 1px solid var(--input-border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.transfer-preview,
+.transfer-preview-grid {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 11px 13px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+}
+
+.transfer-preview {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.transfer-preview span {
+  color: var(--muted);
+}
+
+.transfer-preview strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.transfer-preview-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.transfer-preview-grid span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.transfer-preview-grid strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer-preview.is-invalid,
+.transfer-preview-grid.is-invalid {
+  border-color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .form-grid {
@@ -2441,7 +2606,6 @@ textarea {
   margin-left: 0;
 }
 
-/* Login Screen */
 .login-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -2574,7 +2738,6 @@ textarea {
   text-decoration: underline;
 }
 
-/* Toast */
 .toast {
   position: fixed;
   bottom: 24px;
@@ -2605,7 +2768,6 @@ textarea {
   font-weight: 800;
 }
 
-/* Keyframes */
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -2632,7 +2794,7 @@ textarea {
   }
 }
 
-/* Tablet Breakpoint (Auto-collapsed compact rail for balanced 2-column content) */
+/* Auto-collapse sidebar rail on tablets so two-column grids stay readable */
 @media (max-width: 1040px) and (min-width: 721px) {
   .sidebar {
     width: 76px;
@@ -2670,7 +2832,7 @@ textarea {
   }
 }
 
-/* Mobile Breakpoint (Revolut Native App Feel) */
+/* Convert sidebar into drawer sheet and show bottom tab bar on phones */
 @media (max-width: 720px) {
   .sidebar {
     position: fixed;
@@ -2687,8 +2849,8 @@ textarea {
   .sidebar-close {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     color: var(--muted);
   }
@@ -2708,6 +2870,8 @@ textarea {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-height: 44px;
+    padding: 6px 4px;
     font-size: 17px;
     font-weight: 800;
     letter-spacing: -0.03em;
@@ -2722,13 +2886,23 @@ textarea {
     min-height: 44px;
   }
   .icon-button,
-  .icon-button.sm {
+  .icon-button.sm,
+  .password-toggle {
     width: 44px;
     height: 44px;
   }
   .filter-select,
-  .filter-select.compact {
+  .filter-select.compact,
+  .account-scope-pill,
+  .quick-chip,
+  .mini-primary,
+  .text-link,
+  .panel-footer-link,
+  .segmented-control.compact button {
     min-height: 44px;
+  }
+  .filter-select,
+  .filter-select.compact {
     height: 44px;
   }
 
@@ -2818,9 +2992,22 @@ textarea {
     width: 100%;
     min-width: 0;
   }
-  .form-grid {
+  .form-grid,
+  .transfer-route,
+  .transfer-preview-grid {
     grid-template-columns: 1fr;
     gap: 0;
+  }
+  .transfer-preview-grid {
+    gap: 10px;
+  }
+  .transfer-swap-btn {
+    justify-self: center;
+    margin: -4px 0 12px;
+  }
+  .quick-action {
+    min-width: 48px;
+    flex: 1 1 48px;
   }
 
   .notifications-popover,

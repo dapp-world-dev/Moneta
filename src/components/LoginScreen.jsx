@@ -47,11 +47,10 @@ export function LoginScreen({ onSuccess, notice = '' }) {
           <span>Moneta</span>
         </div>
 
-        <div className="segmented-control" role="tablist" aria-label="Pilih mode autentikasi">
+        <div className="segmented-control" role="group" aria-label="Pilih mode autentikasi">
           <button
             type="button"
-            role="tab"
-            aria-selected={!isRegister}
+            aria-pressed={!isRegister}
             className={!isRegister ? 'active' : ''}
             onClick={() => switchMode('login')}
           >
@@ -59,8 +58,7 @@ export function LoginScreen({ onSuccess, notice = '' }) {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={isRegister}
+            aria-pressed={isRegister}
             className={isRegister ? 'active' : ''}
             onClick={() => switchMode('register')}
           >

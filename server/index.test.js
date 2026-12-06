@@ -7,6 +7,7 @@ let server;
 let baseUrl;
 let userACookie;
 let userAAccountId;
+let userAEwalletId;
 
 async function request(path, { method = 'GET', body, cookie } = {}) {
   const headers = {};
@@ -82,6 +83,7 @@ describe('Moneta Multi-User Auth & API', () => {
     assert.equal(res.status, 200);
     assert.equal(res.data.accounts.length, 3);
     userAAccountId = res.data.accounts[0].id;
+    userAEwalletId = res.data.accounts[1].id;
     assert.equal(res.data.trend.length, 6);
   });
 
@@ -127,7 +129,8 @@ describe('Moneta Multi-User Auth & API', () => {
     assert.equal(deleted.status, 204);
   });
 
-  it('supports budgets, goals, accounts, and profile updates', async () => {
+  it('supports budgets, balance-linked goals with Menabung expense, transfers, and profile updates', async () => {
+    const today = new Date().toISOString().slice(0, 10);
     const bud = await request('/api/budgets', {
       method: 'POST',
       cookie: userACookie,
@@ -135,20 +138,121 @@ describe('Moneta Multi-User Auth & API', () => {
     });
     assert.equal(bud.status, 201);
 
+    // Seed sufficient balance on primary bank account before saving to goals or transferring.
+    const topup = await request('/api/transactions', {
+      method: 'POST',
+      cookie: userACookie,
+      body: {
+        title: 'Gaji bulanan',
+        amount: 5000000,
+        type: 'income',
+        category: 'Gaji',
+        account_id: userAAccountId,
+        date: today,
+      },
+    });
+    assert.equal(topup.status, 201);
+
+    // Reject goal creation when initial saved exceeds account balance.
+    const overInitial = await request('/api/goals', {
+      method: 'POST',
+      cookie: userACookie,
+      body: { name: 'Over', target: 20000000, saved: 9000000, account_id: userAAccountId, date: today },
+    });
+    assert.equal(overInitial.status, 400);
+
     const goal = await request('/api/goals', {
       method: 'POST',
       cookie: userACookie,
-      body: { name: 'Dana Darurat', target: 10000000, saved: 1000000 },
+      body: { name: 'Dana Darurat', target: 10000000, saved: 1000000, account_id: userAAccountId, date: today },
     });
     assert.equal(goal.status, 201);
+    assert.equal(goal.data.saved, 1000000);
+
+    // Reject contribution when amount exceeds remaining account balance (4.000.000).
+    const overContribute = await request(`/api/goals/${goal.data.id}/contribute`, {
+      method: 'POST',
+      cookie: userACookie,
+      body: { amount: 4500000, account_id: userAAccountId, date: today },
+    });
+    assert.equal(overContribute.status, 400);
 
     const funded = await request(`/api/goals/${goal.data.id}/contribute`, {
       method: 'POST',
       cookie: userACookie,
-      body: { amount: 500000 },
+      body: { amount: 500000, account_id: userAAccountId, date: today },
     });
     assert.equal(funded.status, 200);
     assert.equal(funded.data.saved, 1500000);
+
+    const dashAfterSave = await request(`/api/dashboard?from=${today}&to=${today}`, { cookie: userACookie });
+    assert.equal(dashAfterSave.status, 200);
+    assert.equal(dashAfterSave.data.accounts.find((a) => a.id === userAAccountId).balance, 3500000);
+    assert.equal(dashAfterSave.data.summary.expense, 1500000);
+    const savingTx = dashAfterSave.data.transactions.filter((t) => t.category === 'Menabung');
+    assert.equal(savingTx.length, 2);
+
+    // Reject invalid transfers (same account or exceeding source balance).
+    const sameAccTransfer = await request('/api/transfers', {
+      method: 'POST',
+      cookie: userACookie,
+      body: { from_account_id: userAAccountId, to_account_id: userAAccountId, amount: 100000, date: today },
+    });
+    assert.equal(sameAccTransfer.status, 400);
+
+    const overTransfer = await request('/api/transfers', {
+      method: 'POST',
+      cookie: userACookie,
+      body: { from_account_id: userAAccountId, to_account_id: userAEwalletId, amount: 9000000, date: today },
+    });
+    assert.equal(overTransfer.status, 400);
+
+    const xfer = await request('/api/transfers', {
+      method: 'POST',
+      cookie: userACookie,
+      body: {
+        from_account_id: userAAccountId,
+        to_account_id: userAEwalletId,
+        amount: 750000,
+        date: today,
+        note: 'Top up harian',
+      },
+    });
+    assert.equal(xfer.status, 201);
+    assert.ok(xfer.data.transfer_group_id);
+
+    const dashAfterXfer = await request(`/api/dashboard?from=${today}&to=${today}`, { cookie: userACookie });
+    assert.equal(dashAfterXfer.data.accounts.find((a) => a.id === userAAccountId).balance, 2750000);
+    assert.equal(dashAfterXfer.data.accounts.find((a) => a.id === userAEwalletId).balance, 750000);
+    // Internal transfers must not inflate total income or expense.
+    assert.equal(dashAfterXfer.data.summary.income, 5000000);
+    assert.equal(dashAfterXfer.data.summary.expense, 1500000);
+
+    const xferLegs = dashAfterXfer.data.transactions.filter((t) => t.transfer_group_id === xfer.data.transfer_group_id);
+    assert.equal(xferLegs.length, 2);
+
+    // Partial PUT edit of a transfer leg is rejected.
+    const editLeg = await request(`/api/transactions/${xferLegs[0].id}`, {
+      method: 'PUT',
+      cookie: userACookie,
+      body: {
+        title: 'Edit illegal',
+        amount: 100000,
+        type: 'expense',
+        category: 'Transfer',
+        account_id: userAAccountId,
+        date: today,
+      },
+    });
+    assert.equal(editLeg.status, 400);
+
+    // Deleting one leg removes both legs atomically and restores balances.
+    const delXfer = await request(`/api/transactions/${xferLegs[0].id}`, { method: 'DELETE', cookie: userACookie });
+    assert.equal(delXfer.status, 204);
+
+    const dashAfterDelXfer = await request(`/api/dashboard?from=${today}&to=${today}`, { cookie: userACookie });
+    assert.equal(dashAfterDelXfer.data.accounts.find((a) => a.id === userAAccountId).balance, 3500000);
+    assert.equal(dashAfterDelXfer.data.accounts.find((a) => a.id === userAEwalletId).balance, 0);
 
     const prof = await request('/api/profile', {
       method: 'PUT',

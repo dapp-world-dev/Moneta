@@ -1,9 +1,26 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { hashPassword } from './auth.js';
 
 const { Pool } = pg;
+
+const idrFormatter = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 0,
+});
+
+function formatIdr(value) {
+  return idrFormatter.format(Number(value) || 0);
+}
+
+function domainError(message, status = 400) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
 
 export function shiftMonth(month, delta) {
   const [year, mon] = month.split('-').map(Number);
@@ -38,7 +55,7 @@ function pctChange(current, previous) {
 }
 
 export const DEFAULT_CATEGORIES = {
-  expense: ['Makanan', 'Transportasi', 'Housing', 'Tagihan', 'Hiburan', 'Belanja', 'Kesehatan', 'Lainnya'],
+  expense: ['Makanan', 'Transportasi', 'Housing', 'Tagihan', 'Hiburan', 'Belanja', 'Kesehatan', 'Menabung', 'Lainnya'],
   income: ['Gaji', 'Freelance', 'Investasi', 'Bonus', 'Lainnya'],
 };
 
@@ -99,7 +116,8 @@ function createSqliteAdapter(dbPath) {
             category TEXT NOT NULL,
             account_id INTEGER NOT NULL REFERENCES accounts(id),
             date TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT ''
+            note TEXT NOT NULL DEFAULT '',
+            transfer_group_id TEXT
           );
           CREATE TABLE IF NOT EXISTS budgets (
             id INTEGER PRIMARY KEY,
@@ -117,11 +135,15 @@ function createSqliteAdapter(dbPath) {
           );
         `);
 
-        // Migrate users.email -> users.username if an existing DB was created before username switch
         const userCols = db.prepare('PRAGMA table_info(users)').all();
         if (userCols.some((c) => c.name === 'email') && !userCols.some((c) => c.name === 'username')) {
           db.exec('ALTER TABLE users RENAME COLUMN email TO username;');
           db.prepare("UPDATE users SET username = 'daffa' WHERE username = 'daffa@moneta.app'").run();
+        }
+
+        const txCols = db.prepare('PRAGMA table_info(transactions)').all();
+        if (txCols.length > 0 && !txCols.some((c) => c.name === 'transfer_group_id')) {
+          db.exec('ALTER TABLE transactions ADD COLUMN transfer_group_id TEXT;');
         }
 
         if (isLegacy) {
@@ -149,13 +171,26 @@ function createSqliteAdapter(dbPath) {
     return dbPromise;
   }
 
+  function getAccountBalanceSync(db, userId, accountId) {
+    const row = db.prepare(`
+      SELECT a.id, a.name,
+        a.opening_balance + COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END), 0) AS balance
+      FROM accounts a
+      LEFT JOIN transactions t ON t.account_id = a.id AND t.user_id = a.user_id
+      WHERE a.id = ? AND a.user_id = ?
+      GROUP BY a.id
+    `).get(accountId, userId);
+    if (!row) return null;
+    return { id: Number(row.id), name: row.name, balance: Number(row.balance) };
+  }
+
   async function rangeTotals(db, userId, from, to) {
     const row = db.prepare(`
       SELECT
         COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income,
         COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense
       FROM transactions
-      WHERE user_id = ? AND date BETWEEN ? AND ?
+      WHERE user_id = ? AND transfer_group_id IS NULL AND date BETWEEN ? AND ?
     `).get(userId, from, to);
     const income = Number(row.income);
     const expense = Number(row.expense);
@@ -206,7 +241,7 @@ function createSqliteAdapter(dbPath) {
       `).all(userId);
 
       const transactions = db.prepare(`
-        SELECT t.id, t.title, t.amount, t.type, t.category, t.account_id, a.name AS account_name, t.date, t.note
+        SELECT t.id, t.title, t.amount, t.type, t.category, t.account_id, a.name AS account_name, t.date, t.note, t.transfer_group_id
         FROM transactions t
         LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.user_id = ? AND t.date BETWEEN ? AND ?
@@ -217,7 +252,7 @@ function createSqliteAdapter(dbPath) {
         SELECT b.id, b.category, b.amount,
           COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS spent
         FROM budgets b LEFT JOIN transactions t
-          ON t.user_id = b.user_id AND t.category = b.category AND t.date BETWEEN ? AND ?
+          ON t.user_id = b.user_id AND t.category = b.category AND t.transfer_group_id IS NULL AND t.date BETWEEN ? AND ?
         WHERE b.user_id = ?
         GROUP BY b.id ORDER BY b.id
       `).all(from, to, userId);
@@ -280,17 +315,39 @@ function createSqliteAdapter(dbPath) {
     },
     async updateTransaction(userId, id, tx) {
       const db = await getDb();
+      const existing = db.prepare('SELECT id, transfer_group_id FROM transactions WHERE id = ? AND user_id = ?').get(id, userId);
+      if (!existing) return null;
+      if (existing.transfer_group_id) {
+        throw domainError('Transaksi transfer tidak dapat diedit sebagian. Hapus transfer lalu buat ulang.');
+      }
       const res = db.prepare(`
         UPDATE transactions
         SET title = ?, amount = ?, type = ?, category = ?, account_id = ?, date = ?, note = ?
         WHERE id = ? AND user_id = ?
       `).run(tx.title, tx.amount, tx.type, tx.category, tx.accountId, tx.date, tx.note, id, userId);
       if (res.changes === 0) return null;
-      return db.prepare('SELECT id, title, amount, type, category, account_id, date, note FROM transactions WHERE id = ? AND user_id = ?').get(id, userId);
+      return db.prepare('SELECT id, title, amount, type, category, account_id, date, note, transfer_group_id FROM transactions WHERE id = ? AND user_id = ?').get(id, userId);
     },
     async deleteTransaction(userId, id) {
       const db = await getDb();
-      return db.prepare('DELETE FROM transactions WHERE id = ? AND user_id = ?').run(id, userId).changes > 0;
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        const existing = db.prepare('SELECT id, transfer_group_id FROM transactions WHERE id = ? AND user_id = ?').get(id, userId);
+        if (!existing) {
+          db.exec('ROLLBACK;');
+          return false;
+        }
+        if (existing.transfer_group_id) {
+          db.prepare('DELETE FROM transactions WHERE user_id = ? AND transfer_group_id = ?').run(userId, existing.transfer_group_id);
+        } else {
+          db.prepare('DELETE FROM transactions WHERE id = ? AND user_id = ?').run(id, userId);
+        }
+        db.exec('COMMIT;');
+        return true;
+      } catch (err) {
+        try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+        throw err;
+      }
     },
     async findBudgetByCategory(userId, category) {
       const db = await getDb();
@@ -311,16 +368,93 @@ function createSqliteAdapter(dbPath) {
       const db = await getDb();
       return db.prepare('DELETE FROM budgets WHERE id = ? AND user_id = ?').run(id, userId).changes > 0;
     },
-    async createGoal(userId, { name, target, saved }) {
+    async createGoal(userId, { name, target, saved, accountId = null, date = new Date().toISOString().slice(0, 10) }) {
       const db = await getDb();
-      const res = db.prepare('INSERT INTO goals (user_id, name, target, saved) VALUES (?, ?, ?, ?)').run(userId, name, target, saved);
-      return db.prepare('SELECT id, name, target, saved FROM goals WHERE id = ? AND user_id = ?').get(Number(res.lastInsertRowid), userId);
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        if (saved > 0) {
+          const account = getAccountBalanceSync(db, userId, accountId);
+          if (!account) throw domainError('Akun sumber tidak ditemukan.');
+          if (account.balance < saved) {
+            throw domainError(`Saldo akun ${account.name} tidak mencukupi (${formatIdr(account.balance)}).`);
+          }
+        }
+        const res = db.prepare('INSERT INTO goals (user_id, name, target, saved) VALUES (?, ?, ?, ?)').run(userId, name, target, saved);
+        const goalId = Number(res.lastInsertRowid);
+        if (saved > 0) {
+          db.prepare(`
+            INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note)
+            VALUES (?, ?, ?, 'expense', 'Menabung', ?, ?, ?)
+          `).run(userId, `Tabungan: ${name}`, saved, accountId, date, `Dana awal target ${name}`);
+        }
+        const created = db.prepare('SELECT id, name, target, saved FROM goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+        db.exec('COMMIT;');
+        return created;
+      } catch (err) {
+        try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+        throw err;
+      }
     },
-    async contributeGoal(userId, id, amount) {
+    async contributeGoal(userId, id, { amount, accountId, date = new Date().toISOString().slice(0, 10) }) {
       const db = await getDb();
-      const res = db.prepare('UPDATE goals SET saved = saved + ? WHERE id = ? AND user_id = ?').run(amount, id, userId);
-      if (res.changes === 0) return null;
-      return db.prepare('SELECT id, name, target, saved FROM goals WHERE id = ? AND user_id = ?').get(id, userId);
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        const goal = db.prepare('SELECT id, name, target, saved FROM goals WHERE id = ? AND user_id = ?').get(id, userId);
+        if (!goal) {
+          db.exec('ROLLBACK;');
+          return null;
+        }
+        const account = getAccountBalanceSync(db, userId, accountId);
+        if (!account) throw domainError('Akun sumber tidak ditemukan.');
+        if (account.balance < amount) {
+          throw domainError(`Saldo akun ${account.name} tidak mencukupi (${formatIdr(account.balance)}).`);
+        }
+        db.prepare('UPDATE goals SET saved = saved + ? WHERE id = ? AND user_id = ?').run(amount, id, userId);
+        db.prepare(`
+          INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note)
+          VALUES (?, ?, ?, 'expense', 'Menabung', ?, ?, ?)
+        `).run(userId, `Tabungan: ${goal.name}`, amount, accountId, date, `Alokasi ke target ${goal.name}`);
+        const updated = db.prepare('SELECT id, name, target, saved FROM goals WHERE id = ? AND user_id = ?').get(id, userId);
+        db.exec('COMMIT;');
+        return updated;
+      } catch (err) {
+        try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+        throw err;
+      }
+    },
+    async createTransfer(userId, { fromAccountId, toAccountId, amount, date = new Date().toISOString().slice(0, 10), note = '' }) {
+      if (fromAccountId === toAccountId) {
+        throw domainError('Akun asal dan akun tujuan harus berbeda.');
+      }
+      const db = await getDb();
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        const fromAcc = getAccountBalanceSync(db, userId, fromAccountId);
+        const toAcc = getAccountBalanceSync(db, userId, toAccountId);
+        if (!fromAcc || !toAcc) throw domainError('Akun asal atau akun tujuan tidak ditemukan.');
+        if (fromAcc.balance < amount) {
+          throw domainError(`Saldo akun ${fromAcc.name} tidak mencukupi (${formatIdr(fromAcc.balance)}).`);
+        }
+        const transferGroupId = crypto.randomUUID();
+        const insertStmt = db.prepare(`
+          INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note, transfer_group_id)
+          VALUES (?, ?, ?, ?, 'Transfer', ?, ?, ?, ?)
+        `);
+        insertStmt.run(userId, `Transfer ke ${toAcc.name}`, amount, 'expense', fromAccountId, date, note, transferGroupId);
+        insertStmt.run(userId, `Transfer dari ${fromAcc.name}`, amount, 'income', toAccountId, date, note, transferGroupId);
+        db.exec('COMMIT;');
+        return {
+          transfer_group_id: transferGroupId,
+          from_account_id: fromAccountId,
+          to_account_id: toAccountId,
+          amount,
+          date,
+          note,
+        };
+      } catch (err) {
+        try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+        throw err;
+      }
     },
     async deleteGoal(userId, id) {
       const db = await getDb();
@@ -386,8 +520,10 @@ function createPostgresAdapter(databaseUrl) {
             category TEXT NOT NULL,
             account_id INTEGER NOT NULL REFERENCES accounts(id),
             date TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT ''
+            note TEXT NOT NULL DEFAULT '',
+            transfer_group_id TEXT
           );
+          ALTER TABLE transactions ADD COLUMN IF NOT EXISTS transfer_group_id TEXT;
           CREATE TABLE IF NOT EXISTS budgets (
             id SERIAL PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -411,13 +547,31 @@ function createPostgresAdapter(databaseUrl) {
     return readyPromise;
   }
 
+  async function getAccountBalanceWithClient(client, userId, accountId) {
+    const accRes = await client.query(
+      'SELECT id, name, opening_balance FROM accounts WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [accountId, userId],
+    );
+    if (!accRes.rows[0]) return null;
+    const sumRes = await client.query(`
+      SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE -amount END), 0) AS net
+      FROM transactions
+      WHERE account_id = $1 AND user_id = $2
+    `, [accountId, userId]);
+    return {
+      id: Number(accRes.rows[0].id),
+      name: accRes.rows[0].name,
+      balance: Number(accRes.rows[0].opening_balance) + Number(sumRes.rows[0].net),
+    };
+  }
+
   async function rangeTotals(userId, from, to) {
     const { rows } = await pool.query(`
       SELECT
         COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income,
         COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense
       FROM transactions
-      WHERE user_id = $1 AND date BETWEEN $2 AND $3
+      WHERE user_id = $1 AND transfer_group_id IS NULL AND date BETWEEN $2 AND $3
     `, [userId, from, to]);
     const income = Number(rows[0].income);
     const expense = Number(rows[0].expense);
@@ -476,7 +630,7 @@ function createPostgresAdapter(databaseUrl) {
           ORDER BY a.id
         `, [userId]),
         pool.query(`
-          SELECT t.id, t.title, t.amount, t.type, t.category, t.account_id, a.name AS account_name, t.date, t.note
+          SELECT t.id, t.title, t.amount, t.type, t.category, t.account_id, a.name AS account_name, t.date, t.note, t.transfer_group_id
           FROM transactions t
           LEFT JOIN accounts a ON a.id = t.account_id
           WHERE t.user_id = $1 AND t.date BETWEEN $2 AND $3
@@ -486,7 +640,7 @@ function createPostgresAdapter(databaseUrl) {
           SELECT b.id, b.category, b.amount,
             COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS spent
           FROM budgets b LEFT JOIN transactions t
-            ON t.user_id = b.user_id AND t.category = b.category AND t.date BETWEEN $1 AND $2
+            ON t.user_id = b.user_id AND t.category = b.category AND t.transfer_group_id IS NULL AND t.date BETWEEN $1 AND $2
           WHERE b.user_id = $3
           GROUP BY b.id ORDER BY b.id
         `, [from, to, userId]),
@@ -577,11 +731,19 @@ function createPostgresAdapter(databaseUrl) {
     },
     async updateTransaction(userId, id, tx) {
       await ensureReady();
+      const { rows: cur } = await pool.query(
+        'SELECT id, transfer_group_id FROM transactions WHERE id = $1 AND user_id = $2',
+        [id, userId],
+      );
+      if (!cur[0]) return null;
+      if (cur[0].transfer_group_id) {
+        throw domainError('Transaksi transfer tidak dapat diedit sebagian. Hapus transfer lalu buat ulang.');
+      }
       const { rows } = await pool.query(`
         UPDATE transactions
         SET title = $1, amount = $2, type = $3, category = $4, account_id = $5, date = $6, note = $7
         WHERE id = $8 AND user_id = $9
-        RETURNING id, title, amount, type, category, account_id, date, note
+        RETURNING id, title, amount, type, category, account_id, date, note, transfer_group_id
       `, [tx.title, tx.amount, tx.type, tx.category, tx.accountId, tx.date, tx.note, id, userId]);
       if (!rows[0]) return null;
       const r = rows[0];
@@ -589,8 +751,33 @@ function createPostgresAdapter(databaseUrl) {
     },
     async deleteTransaction(userId, id) {
       await ensureReady();
-      const res = await pool.query('DELETE FROM transactions WHERE id = $1 AND user_id = $2', [id, userId]);
-      return res.rowCount > 0;
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+          'SELECT id, transfer_group_id FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+          [id, userId],
+        );
+        if (!rows[0]) {
+          await client.query('ROLLBACK');
+          return false;
+        }
+        if (rows[0].transfer_group_id) {
+          await client.query(
+            'DELETE FROM transactions WHERE user_id = $1 AND transfer_group_id = $2',
+            [userId, rows[0].transfer_group_id],
+          );
+        } else {
+          await client.query('DELETE FROM transactions WHERE id = $1 AND user_id = $2', [id, userId]);
+        }
+        await client.query('COMMIT');
+        return true;
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      } finally {
+        client.release();
+      }
     },
     async findBudgetByCategory(userId, category) {
       await ensureReady();
@@ -619,22 +806,115 @@ function createPostgresAdapter(databaseUrl) {
       const res = await pool.query('DELETE FROM budgets WHERE id = $1 AND user_id = $2', [id, userId]);
       return res.rowCount > 0;
     },
-    async createGoal(userId, { name, target, saved }) {
+    async createGoal(userId, { name, target, saved, accountId = null, date = new Date().toISOString().slice(0, 10) }) {
       await ensureReady();
-      const { rows } = await pool.query(
-        'INSERT INTO goals (user_id, name, target, saved) VALUES ($1, $2, $3, $4) RETURNING id, name, target, saved',
-        [userId, name, target, saved],
-      );
-      return { id: Number(rows[0].id), name: rows[0].name, target: Number(rows[0].target), saved: Number(rows[0].saved) };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        if (saved > 0) {
+          const account = await getAccountBalanceWithClient(client, userId, accountId);
+          if (!account) throw domainError('Akun sumber tidak ditemukan.');
+          if (account.balance < saved) {
+            throw domainError(`Saldo akun ${account.name} tidak mencukupi (${formatIdr(account.balance)}).`);
+          }
+        }
+        const { rows } = await client.query(
+          'INSERT INTO goals (user_id, name, target, saved) VALUES ($1, $2, $3, $4) RETURNING id, name, target, saved',
+          [userId, name, target, saved],
+        );
+        if (saved > 0) {
+          await client.query(`
+            INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note)
+            VALUES ($1, $2, $3, 'expense', 'Menabung', $4, $5, $6)
+          `, [userId, `Tabungan: ${name}`, saved, accountId, date, `Dana awal target ${name}`]);
+        }
+        await client.query('COMMIT');
+        return { id: Number(rows[0].id), name: rows[0].name, target: Number(rows[0].target), saved: Number(rows[0].saved) };
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      } finally {
+        client.release();
+      }
     },
-    async contributeGoal(userId, id, amount) {
+    async contributeGoal(userId, id, { amount, accountId, date = new Date().toISOString().slice(0, 10) }) {
       await ensureReady();
-      const { rows } = await pool.query(
-        'UPDATE goals SET saved = saved + $1 WHERE id = $2 AND user_id = $3 RETURNING id, name, target, saved',
-        [amount, id, userId],
-      );
-      if (!rows[0]) return null;
-      return { id: Number(rows[0].id), name: rows[0].name, target: Number(rows[0].target), saved: Number(rows[0].saved) };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: goalRows } = await client.query(
+          'SELECT id, name, target, saved FROM goals WHERE id = $1 AND user_id = $2 FOR UPDATE',
+          [id, userId],
+        );
+        if (!goalRows[0]) {
+          await client.query('ROLLBACK');
+          return null;
+        }
+        const account = await getAccountBalanceWithClient(client, userId, accountId);
+        if (!account) throw domainError('Akun sumber tidak ditemukan.');
+        if (account.balance < amount) {
+          throw domainError(`Saldo akun ${account.name} tidak mencukupi (${formatIdr(account.balance)}).`);
+        }
+        const { rows } = await client.query(
+          'UPDATE goals SET saved = saved + $1 WHERE id = $2 AND user_id = $3 RETURNING id, name, target, saved',
+          [amount, id, userId],
+        );
+        await client.query(`
+          INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note)
+          VALUES ($1, $2, $3, 'expense', 'Menabung', $4, $5, $6)
+        `, [userId, `Tabungan: ${goalRows[0].name}`, amount, accountId, date, `Alokasi ke target ${goalRows[0].name}`]);
+        await client.query('COMMIT');
+        return { id: Number(rows[0].id), name: rows[0].name, target: Number(rows[0].target), saved: Number(rows[0].saved) };
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async createTransfer(userId, { fromAccountId, toAccountId, amount, date = new Date().toISOString().slice(0, 10), note = '' }) {
+      if (fromAccountId === toAccountId) {
+        throw domainError('Akun asal dan akun tujuan harus berbeda.');
+      }
+      await ensureReady();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // Lock accounts in deterministic ID order to avoid deadlocks on concurrent swaps.
+        const firstId = Math.min(fromAccountId, toAccountId);
+        const secondId = Math.max(fromAccountId, toAccountId);
+        const firstAcc = await getAccountBalanceWithClient(client, userId, firstId);
+        const secondAcc = await getAccountBalanceWithClient(client, userId, secondId);
+        const fromAcc = fromAccountId === firstId ? firstAcc : secondAcc;
+        const toAcc = toAccountId === firstId ? firstAcc : secondAcc;
+        if (!fromAcc || !toAcc) throw domainError('Akun asal atau akun tujuan tidak ditemukan.');
+        if (fromAcc.balance < amount) {
+          throw domainError(`Saldo akun ${fromAcc.name} tidak mencukupi (${formatIdr(fromAcc.balance)}).`);
+        }
+        const transferGroupId = crypto.randomUUID();
+        await client.query(`
+          INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note, transfer_group_id)
+          VALUES ($1, $2, $3, 'expense', 'Transfer', $4, $5, $6, $7)
+        `, [userId, `Transfer ke ${toAcc.name}`, amount, fromAccountId, date, note, transferGroupId]);
+        await client.query(`
+          INSERT INTO transactions (user_id, title, amount, type, category, account_id, date, note, transfer_group_id)
+          VALUES ($1, $2, $3, 'income', 'Transfer', $4, $5, $6, $7)
+        `, [userId, `Transfer dari ${fromAcc.name}`, amount, toAccountId, date, note, transferGroupId]);
+        await client.query('COMMIT');
+        return {
+          transfer_group_id: transferGroupId,
+          from_account_id: fromAccountId,
+          to_account_id: toAccountId,
+          amount,
+          date,
+          note,
+        };
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      } finally {
+        client.release();
+      }
     },
     async deleteGoal(userId, id) {
       await ensureReady();

@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   ArrowLeftRight, Banknote, Briefcase, Building2, Car, Clapperboard,
-  Gift, HeartPulse, Home, Laptop, Receipt, ShoppingBag, Smartphone, Tag,
+  Gift, HeartPulse, Home, Laptop, PiggyBank, Receipt, ShoppingBag, Smartphone, Tag,
   TrendingUp, Utensils,
 } from 'lucide-react';
 
@@ -18,6 +18,7 @@ const ICON_MAP = {
   Belanja: { Icon: ShoppingBag, tone: 'rose' },
   Shopping: { Icon: ShoppingBag, tone: 'rose' },
   Kesehatan: { Icon: HeartPulse, tone: 'teal' },
+  Menabung: { Icon: PiggyBank, tone: 'teal' },
   Gaji: { Icon: Briefcase, tone: 'green' },
   Salary: { Icon: Briefcase, tone: 'green' },
   Freelance: { Icon: Laptop, tone: 'green' },

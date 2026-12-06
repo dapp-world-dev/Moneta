@@ -30,11 +30,11 @@ export function PeriodRangePicker({ range, onChange }) {
   }
 
   return (
-    <div className="range-picker">
-      <div className="range-picker-label">
+    <fieldset className="range-picker">
+      <legend className="range-picker-label">
         <Calendar size={12} aria-hidden="true" />
         <span>Periode</span>
-      </div>
+      </legend>
       <div className="range-picker-controls">
         <select
           className="range-preset"
@@ -65,6 +65,6 @@ export function PeriodRangePicker({ range, onChange }) {
           />
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }

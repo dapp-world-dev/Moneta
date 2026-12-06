@@ -169,7 +169,6 @@ export function createApp(options = {}) {
     } catch (error) { next(error); }
   });
 
-  // Transactions
   app.post('/api/transactions', async (req, res, next) => {
     try {
       const accountIds = await store.getAccountIds(req.userId);
@@ -199,7 +198,40 @@ export function createApp(options = {}) {
     } catch (error) { next(error); }
   });
 
-  // Budgets
+  app.post('/api/transfers', async (req, res, next) => {
+    try {
+      if (!req.body || typeof req.body !== 'object') throw badRequest('Request body must be a JSON object');
+      const {
+        from_account_id: fromAccountId,
+        to_account_id: toAccountId,
+        amount,
+        date = new Date().toISOString().slice(0, 10),
+        note = '',
+      } = req.body;
+      const accountIds = await store.getAccountIds(req.userId);
+      if (!Number.isInteger(fromAccountId) || !accountIds.has(fromAccountId)) {
+        throw badRequest('Pilih akun asal yang valid.');
+      }
+      if (!Number.isInteger(toAccountId) || !accountIds.has(toAccountId)) {
+        throw badRequest('Pilih akun tujuan yang valid.');
+      }
+      if (fromAccountId === toAccountId) {
+        throw badRequest('Akun asal dan akun tujuan harus berbeda.');
+      }
+      if (!isIntegerAmount(amount)) throw badRequest('amount must be a positive integer IDR amount');
+      if (!isRealDate(date)) throw badRequest('date must be a real calendar date in YYYY-MM-DD format');
+      if (typeof note !== 'string') throw badRequest('note must be a string');
+      const created = await store.createTransfer(req.userId, {
+        fromAccountId,
+        toAccountId,
+        amount,
+        date,
+        note: note.trim(),
+      });
+      res.status(201).json(created);
+    } catch (error) { next(error); }
+  });
+
   app.post('/api/budgets', async (req, res, next) => {
     try {
       if (!req.body || typeof req.body !== 'object') throw badRequest('Request body must be a JSON object');
@@ -233,15 +265,33 @@ export function createApp(options = {}) {
     } catch (error) { next(error); }
   });
 
-  // Goals
   app.post('/api/goals', async (req, res, next) => {
     try {
       if (!req.body || typeof req.body !== 'object') throw badRequest('Request body must be a JSON object');
-      const { name, target, saved = 0 } = req.body;
+      const {
+        name,
+        target,
+        saved = 0,
+        account_id: accountId = null,
+        date = new Date().toISOString().slice(0, 10),
+      } = req.body;
       if (!requiredString(name)) throw badRequest('name is required');
       if (!isIntegerAmount(target)) throw badRequest('target must be a positive integer IDR amount');
       if (!isNonNegativeInteger(saved)) throw badRequest('saved must be a non-negative integer IDR amount');
-      const created = await store.createGoal(req.userId, { name: name.trim(), target, saved });
+      if (!isRealDate(date)) throw badRequest('date must be a real calendar date in YYYY-MM-DD format');
+      if (saved > 0) {
+        const accountIds = await store.getAccountIds(req.userId);
+        if (!Number.isInteger(accountId) || !accountIds.has(accountId)) {
+          throw badRequest('Pilih akun sumber yang valid untuk dana awal target.');
+        }
+      }
+      const created = await store.createGoal(req.userId, {
+        name: name.trim(),
+        target,
+        saved,
+        accountId,
+        date,
+      });
       res.status(201).json(created);
     } catch (error) { next(error); }
   });
@@ -250,7 +300,17 @@ export function createApp(options = {}) {
     try {
       const id = validateId(req.params.id);
       if (!req.body || !isIntegerAmount(req.body.amount)) throw badRequest('amount must be a positive integer IDR amount');
-      const updated = await store.contributeGoal(req.userId, id, req.body.amount);
+      const { account_id: accountId, date = new Date().toISOString().slice(0, 10) } = req.body;
+      const accountIds = await store.getAccountIds(req.userId);
+      if (!Number.isInteger(accountId) || !accountIds.has(accountId)) {
+        throw badRequest('Pilih akun sumber dana yang valid.');
+      }
+      if (!isRealDate(date)) throw badRequest('date must be a real calendar date in YYYY-MM-DD format');
+      const updated = await store.contributeGoal(req.userId, id, {
+        amount: req.body.amount,
+        accountId,
+        date,
+      });
       if (!updated) throw badRequest('goal not found');
       res.json(updated);
     } catch (error) { next(error); }
@@ -265,7 +325,6 @@ export function createApp(options = {}) {
     } catch (error) { next(error); }
   });
 
-  // Accounts
   app.post('/api/accounts', async (req, res, next) => {
     try {
       if (!req.body || typeof req.body !== 'object') throw badRequest('Request body must be a JSON object');
@@ -289,7 +348,6 @@ export function createApp(options = {}) {
     } catch (error) { next(error); }
   });
 
-  // Profile / Settings
   app.put('/api/profile', async (req, res, next) => {
     try {
       if (!req.body || typeof req.body !== 'object') throw badRequest('Request body must be a JSON object');

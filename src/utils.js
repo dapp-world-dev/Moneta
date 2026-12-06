@@ -17,6 +17,7 @@ export const EXPENSE_CATEGORIES = [
   'Hiburan',
   'Belanja',
   'Kesehatan',
+  'Menabung',
   'Lainnya',
 ];
 
@@ -29,12 +30,13 @@ export const INCOME_CATEGORIES = [
 ];
 
 export const CATEGORY_COLORS = [
-  '#84cc16',
-  '#3b82f6',
-  '#f59e0b',
-  '#8b5cf6',
-  '#10b981',
-  '#f97316',
+  '#4d7c0f',
+  '#2563eb',
+  '#d97706',
+  '#7c3aed',
+  '#0d9488',
+  '#ea580c',
+  '#db2777',
   '#64748b',
 ];
 
@@ -47,12 +49,12 @@ export const PERIOD_PRESETS = [
 ];
 
 export const THEMES = [
-  { id: 'modern', name: 'Modern', desc: 'Terang & aksen limau', swatches: ['#ffffff', '#f3f4f2', '#c8f35b'] },
+  { id: 'modern', name: 'Modern', desc: 'Terang & aksen limau', swatches: ['#ffffff', '#f2f4f0', '#9fe870'] },
   { id: 'dark', name: 'Dark', desc: 'Mode gelap tenang', swatches: ['#111317', '#181b21', '#2563eb'] },
   { id: 'cool', name: 'Cool', desc: 'Biru modern & segar', swatches: ['#ffffff', '#f1f5f9', '#0068d1'] },
-  { id: 'calm', name: 'Calm', desc: 'Hijau sage & hangat', swatches: ['#fffdf9', '#f5f2eb', '#2f855a'] },
-  { id: 'cute', name: 'Cute', desc: 'Nuansa pink lembut', swatches: ['#ffffff', '#fdf2f6', '#ec4899'] },
-  { id: 'lavender', name: 'Lavender', desc: 'Ungu pastel elegan', swatches: ['#ffffff', '#f5f3ff', '#7c3aed'] },
+  { id: 'calm', name: 'Calm', desc: 'Hijau sage & hangat', swatches: ['#fffdf9', '#f5f2eb', '#276749'] },
+  { id: 'cute', name: 'Cute', desc: 'Nuansa pink lembut', swatches: ['#ffffff', '#fdf2f6', '#c81e6a'] },
+  { id: 'lavender', name: 'Lavender', desc: 'Ungu pastel elegan', swatches: ['#ffffff', '#f5f3ff', '#6d28d9'] },
 ];
 
 export function formatMoney(value, short = false, signed = false) {
@@ -60,6 +62,63 @@ export function formatMoney(value, short = false, signed = false) {
   const prefix = num < 0 ? '-' : signed && num > 0 ? '+' : '';
   const body = short ? `Rp ${compact.format(Math.abs(num))}` : IDR.format(Math.abs(num));
   return `${prefix}${body}`;
+}
+
+export function formatThousands(raw, { allowNegative = false } = {}) {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw).trim();
+  if (!text) return '';
+  const isNeg = allowNegative && text.startsWith('-');
+  const digitsRaw = text.replace(/\D/g, '');
+  if (!digitsRaw) return isNeg ? '-' : '';
+  const digits = digitsRaw.replace(/^0+(?=\d)/, '');
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return isNeg && digits !== '0' ? `-${grouped}` : grouped;
+}
+
+export function parseThousands(raw, { allowNegative = false } = {}) {
+  const text = String(raw ?? '').trim();
+  if (!text || text === '-') return NaN;
+  const cleaned = text.replace(/[.\s]/g, '');
+  const pattern = allowNegative ? /^-?\d+$/ : /^\d+$/;
+  if (!pattern.test(cleaned)) return NaN;
+  const num = Number(cleaned);
+  return Number.isSafeInteger(num) ? num : NaN;
+}
+
+export function collapseTransferPairs(transactions) {
+  const grouped = new Map();
+  const output = [];
+  for (const item of transactions) {
+    if (!item.transfer_group_id) {
+      output.push(item);
+      continue;
+    }
+    let entry = grouped.get(item.transfer_group_id);
+    if (!entry) {
+      entry = { out: null, in: null, index: output.length };
+      grouped.set(item.transfer_group_id, entry);
+      output.push(null);
+    }
+    if (item.type === 'expense') entry.out = item;
+    else entry.in = item;
+  }
+  for (const entry of grouped.values()) {
+    const { out, in: incoming, index } = entry;
+    if (out && incoming) {
+      output[index] = {
+        ...out,
+        title: `${out.account_name || 'Akun'} -> ${incoming.account_name || 'Akun'}`,
+        category: 'Transfer',
+        isTransferPair: true,
+        fromAccountName: out.account_name || '',
+        toAccountName: incoming.account_name || '',
+      };
+    } else {
+      output[index] = out || incoming;
+    }
+  }
+  return output.filter(Boolean);
 }
 
 export function monthLabel(month) {
@@ -119,7 +178,7 @@ export function relativeDateHeading(isoDate) {
   });
 }
 
-export function groupTransactionsByDate(transactions) {
+export function groupTransactionsByDate(transactions, { includeTransfersInNet = false } = {}) {
   const map = new Map();
   for (const item of transactions) {
     if (!map.has(item.date)) {
@@ -132,7 +191,9 @@ export function groupTransactionsByDate(transactions) {
     }
     const group = map.get(item.date);
     group.items.push(item);
-    group.dailyNet += item.type === 'income' ? item.amount : -item.amount;
+    if (!item.isTransferPair && (includeTransfersInNet || !item.transfer_group_id)) {
+      group.dailyNet += item.type === 'income' ? item.amount : -item.amount;
+    }
   }
   return Array.from(map.values());
 }

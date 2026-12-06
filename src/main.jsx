@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
-  AlertTriangle, ArrowDownLeft, ArrowUpRight, BarChart3, Bell, CheckCircle2,
+  AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BarChart3, Bell, CheckCircle2,
   ChevronDown, ChevronRight, CreditCard, Download, Eye, EyeOff, FileText, Home,
   LogOut, Menu, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw,
   Search, Settings, Target, Trash2, TrendingDown, TrendingUp, Wallet, X,
@@ -11,18 +11,27 @@ import { AccountIcon, CategoryIcon } from './components/CategoryIcon';
 import { LoginScreen } from './components/LoginScreen';
 import {
   AccountModal, BudgetModal, ConfirmModal, GoalContributeModal, GoalModal,
-  ProfileModal, TransactionModal,
+  ProfileModal, TransactionModal, TransferModal,
 } from './components/Modals';
 import {
   AccountsPage, BudgetsPage, GoalsPage, InsightsPage, TransactionsPage,
 } from './components/Pages';
 import { PeriodRangePicker } from './components/PeriodRangePicker';
 import {
-  THEMES, accountTypeLabel, buildRangeChartData, currentMonthRange,
+  THEMES, accountTypeLabel, buildRangeChartData, collapseTransferPairs, currentMonthRange,
   exportTransactionsCsv, formatMoney, greetingForNow, groupTransactionsByDate,
   normalizeAccountType, rangeLabel, shortMonthLabel,
 } from './utils';
 import './styles.css';
+
+const THEME_META_COLORS = {
+  modern: '#f2f4f0',
+  dark: '#111317',
+  cool: '#f1f5f9',
+  calm: '#f5f2eb',
+  cute: '#fdf2f6',
+  lavender: '#f5f3ff',
+};
 
 const PAGE_LABELS = {
   Overview: 'Ringkasan',
@@ -78,11 +87,13 @@ function App() {
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [goalToFund, setGoalToFund] = useState(null);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [transferModal, setTransferModal] = useState(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLORS[theme] || '#f2f4f0');
     try { localStorage.setItem('moneta_theme', theme); } catch { /* ignore */ }
   }, [theme]);
 
@@ -232,11 +243,21 @@ function App() {
   }
 
   function askDeleteTransaction(item) {
+    const isTransfer = Boolean(item.transfer_group_id || item.isTransferPair);
     setConfirmDelete({
-      title: 'Hapus transaksi ini?',
-      message: 'Transaksi yang dihapus tidak dapat dikembalikan dan akan memengaruhi saldo akun terkait.',
-      detail: `${item.title} · ${item.type === 'income' ? '+' : '-'}${formatMoney(item.amount)}`,
-      onConfirm: () => mutate(`/api/transactions/${item.id}`, 'DELETE', null, 'Transaksi dihapus.'),
+      title: isTransfer ? 'Hapus catatan transfer?' : 'Hapus transaksi ini?',
+      message: isTransfer
+        ? 'Kedua sisi catatan transfer (keluar dan masuk) akan dihapus dan saldo kedua akun dikembalikan.'
+        : 'Transaksi yang dihapus tidak dapat dikembalikan dan akan memengaruhi saldo akun terkait.',
+      detail: isTransfer
+        ? `${item.title} · ${formatMoney(item.amount)}`
+        : `${item.title} · ${item.type === 'income' ? '+' : '-'}${formatMoney(item.amount)}`,
+      onConfirm: () => mutate(
+        `/api/transactions/${item.id}`,
+        'DELETE',
+        null,
+        isTransfer ? 'Catatan transfer dihapus.' : 'Transaksi dihapus.',
+      ),
     });
   }
 
@@ -274,6 +295,7 @@ function App() {
     setActivePage(page);
     setOpenMenu(null);
     setSidebarOpen(false);
+    window.scrollTo({ top: 0 });
   }
 
   const transactions = data?.transactions || [];
@@ -344,14 +366,22 @@ function App() {
     return `${item.title} ${item.category} ${item.note || ''}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [transactions, selectedHeroAccount, overviewType, query]);
 
+  const overviewDisplayTx = useMemo(() => {
+    if (selectedHeroAccount) return filteredOverviewTx;
+    if (overviewType === 'all') return collapseTransferPairs(filteredOverviewTx);
+    return filteredOverviewTx.filter((item) => !item.transfer_group_id);
+  }, [filteredOverviewTx, selectedHeroAccount, overviewType]);
+
+  const hasOverviewFilter = Boolean(query.trim() || overviewType !== 'all');
+
   const groupedOverviewTx = useMemo(
-    () => groupTransactionsByDate(filteredOverviewTx.slice(0, 8)),
-    [filteredOverviewTx],
+    () => groupTransactionsByDate(overviewDisplayTx.slice(0, 8), { includeTransfersInNet: Boolean(selectedHeroAccount) }),
+    [overviewDisplayTx, selectedHeroAccount],
   );
 
   const categoryData = useMemo(() => {
     const totals = transactions
-      .filter((item) => item.type === 'expense')
+      .filter((item) => item.type === 'expense' && !item.transfer_group_id)
       .reduce((acc, item) => {
         acc[item.category] = (acc[item.category] || 0) + item.amount;
         return acc;
@@ -604,7 +634,6 @@ function App() {
                     </div>
                   </div>
 
-                  {/* Revolut Wallet Hero Stage */}
                   <section className="wallet-hero-grid">
                     <div className="wallet-hero-card">
                       <div className="wallet-hero-top">
@@ -653,9 +682,11 @@ function App() {
                           aria-label={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
                           title={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
                         >
-                          <span className="eye-switch-thumb" aria-hidden="true">
-                            <span className="eye-icon eye-open"><Eye size={12} /></span>
-                            <span className="eye-icon eye-closed"><EyeOff size={12} /></span>
+                          <span className="eye-switch-track" aria-hidden="true">
+                            <span className="eye-switch-thumb">
+                              <span className="eye-icon eye-open"><Eye size={12} /></span>
+                              <span className="eye-icon eye-closed"><EyeOff size={12} /></span>
+                            </span>
                           </span>
                         </button>
                       </div>
@@ -686,7 +717,6 @@ function App() {
                         )}
                       </div>
 
-                      {/* Signature Revolut Circular Quick Actions */}
                       <div className="quick-actions-row" role="group" aria-label="Aksi cepat">
                         <button
                           type="button"
@@ -695,6 +725,16 @@ function App() {
                         >
                           <span className="qa-circle" aria-hidden="true"><Plus size={20} /></span>
                           <span>Catat</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="quick-action"
+                          disabled={accounts.length < 2}
+                          title={accounts.length < 2 ? 'Minimal 2 akun untuk transfer' : 'Transfer antar akun'}
+                          onClick={() => setTransferModal({ fromId: selectedHeroAccount?.id || null })}
+                        >
+                          <span className="qa-circle" aria-hidden="true"><ArrowLeftRight size={19} /></span>
+                          <span>Transfer</span>
                         </button>
                         <button
                           type="button"
@@ -761,13 +801,22 @@ function App() {
                     </div>
                   </section>
 
-                  {/* Tactile Wallet Accounts Strip */}
                   <section className="section-block" aria-label="Dompet dan rekening">
                     <div className="section-bar">
                       <h2>Dompet &amp; rekening</h2>
-                      <button type="button" className="text-link" onClick={() => navigateTo('Accounts')}>
-                        Kelola semua
-                      </button>
+                      <div className="section-actions">
+                        <button
+                          type="button"
+                          className="text-link"
+                          disabled={accounts.length < 2}
+                          onClick={() => setTransferModal({ fromId: null })}
+                        >
+                          Transfer
+                        </button>
+                        <button type="button" className="text-link" onClick={() => navigateTo('Accounts')}>
+                          Kelola semua
+                        </button>
+                      </div>
                     </div>
                     <div className="wallet-cards-strip">
                       {accounts.map((acc) => {
@@ -799,7 +848,6 @@ function App() {
                     </div>
                   </section>
 
-                  {/* Cash Flow & Spending Analytics */}
                   <section className="analytics-grid">
                     <div className="surface-card chart-panel">
                       <div className="panel-head">
@@ -815,6 +863,7 @@ function App() {
                         <div className="segmented-control compact" role="group" aria-label="Rentang grafik">
                           <button
                             type="button"
+                            aria-pressed={chartMode === 'range'}
                             className={chartMode === 'range' ? 'active' : ''}
                             onClick={() => setChartMode('range')}
                           >
@@ -822,6 +871,7 @@ function App() {
                           </button>
                           <button
                             type="button"
+                            aria-pressed={chartMode === '6m'}
                             className={chartMode === '6m' ? 'active' : ''}
                             onClick={() => setChartMode('6m')}
                           >
@@ -877,17 +927,17 @@ function App() {
                       hideBalances={hideBalances}
                       onSelectCategory={(category) => navigateTo('Transactions', { type: 'expense', category })}
                       onSeeDetails={() => navigateTo('Insights')}
+                      onAddExpense={() => setTxModal({ mode: 'add' })}
                     />
                   </section>
 
-                  {/* Date-Grouped Activity + Goals Vaults */}
                   <section className="activity-grid">
                     <div className="surface-card activity-panel">
                       <div className="panel-head">
                         <div>
                           <h2>Aktivitas terbaru</h2>
                           <p>
-                            {filteredOverviewTx.length} transaksi
+                            {overviewDisplayTx.length} catatan
                             {selectedHeroAccount ? ` di ${selectedHeroAccount.name}` : ` pada ${activeRangeLabel}`}
                           </p>
                         </div>
@@ -916,11 +966,25 @@ function App() {
 
                       {groupedOverviewTx.length === 0 ? (
                         <div className="empty-state compact">
-                          <strong>Belum ada aktivitas di sini</strong>
-                          <p>Catat pemasukan atau pengeluaran untuk melihat riwayat arus kasmu.</p>
-                          <button type="button" className="primary-button sm" onClick={() => setTxModal({ mode: 'add' })}>
-                            <Plus size={15} aria-hidden="true" /> Catat transaksi
-                          </button>
+                          <strong>{hasOverviewFilter ? 'Tidak ada aktivitas yang cocok' : 'Belum ada aktivitas di sini'}</strong>
+                          <p>
+                            {hasOverviewFilter
+                              ? 'Ubah kata kunci pencarian atau reset filter untuk melihat semua catatan.'
+                              : 'Catat pemasukan atau pengeluaran untuk melihat riwayat arus kasmu.'}
+                          </p>
+                          {hasOverviewFilter ? (
+                            <button
+                              type="button"
+                              className="secondary-button sm"
+                              onClick={() => { setQuery(''); setOverviewType('all'); }}
+                            >
+                              Reset filter
+                            </button>
+                          ) : (
+                            <button type="button" className="primary-button sm" onClick={() => setTxModal({ mode: 'add' })}>
+                              <Plus size={15} aria-hidden="true" /> Catat transaksi
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="date-groups">
@@ -934,36 +998,55 @@ function App() {
                               </div>
                               <div className="activity-list">
                                 {group.items.map((item) => {
+                                  const isTransfer = Boolean(item.transfer_group_id || item.isTransferPair);
                                   const positive = item.type === 'income';
+                                  const subText = item.isTransferPair
+                                    ? `Transfer antar akun${item.note ? ` · ${item.note}` : ''}`
+                                    : `${item.category}${item.account_name ? ` · ${item.account_name}` : ''}`;
+                                  const amountText = hideBalances
+                                    ? '••••••'
+                                    : item.isTransferPair
+                                      ? formatMoney(item.amount)
+                                      : `${positive ? '+' : '-'}${formatMoney(item.amount)}`;
+
+                                  const inner = (
+                                    <>
+                                      <CategoryIcon category={item.category} type={item.type} size={17} />
+                                      <div className="activity-copy">
+                                        <strong>{item.title}</strong>
+                                        <span>{subText}</span>
+                                      </div>
+                                      <strong className={`activity-amount ${item.isTransferPair ? 'transfer' : positive ? 'positive' : ''}`}>
+                                        {amountText}
+                                      </strong>
+                                    </>
+                                  );
+
                                   return (
                                     <div className="activity-row" key={item.id}>
-                                      <button
-                                        type="button"
-                                        className="activity-main"
-                                        onClick={() => setTxModal({ mode: 'edit', item })}
-                                      >
-                                        <CategoryIcon category={item.category} type={item.type} size={17} />
-                                        <div className="activity-copy">
-                                          <strong>{item.title}</strong>
-                                          <span>
-                                            {item.category}
-                                            {item.account_name ? ` · ${item.account_name}` : ''}
-                                          </span>
-                                        </div>
-                                        <strong className={`activity-amount ${positive ? 'positive' : ''}`}>
-                                          {hideBalances ? '••••••' : `${positive ? '+' : '-'}${formatMoney(item.amount)}`}
-                                        </strong>
-                                      </button>
-                                      <div className="row-actions">
+                                      {isTransfer ? (
+                                        <div className="activity-main static">{inner}</div>
+                                      ) : (
                                         <button
                                           type="button"
-                                          className="icon-button sm"
+                                          className="activity-main"
                                           onClick={() => setTxModal({ mode: 'edit', item })}
-                                          aria-label={`Edit ${item.title}`}
-                                          title="Edit"
                                         >
-                                          <Pencil size={14} aria-hidden="true" />
+                                          {inner}
                                         </button>
+                                      )}
+                                      <div className="row-actions">
+                                        {!isTransfer && (
+                                          <button
+                                            type="button"
+                                            className="icon-button sm"
+                                            onClick={() => setTxModal({ mode: 'edit', item })}
+                                            aria-label={`Edit ${item.title}`}
+                                            title="Edit"
+                                          >
+                                            <Pencil size={14} aria-hidden="true" />
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           className="icon-button sm danger"
@@ -984,7 +1067,7 @@ function App() {
                         </div>
                       )}
 
-                      {filteredOverviewTx.length > 0 && (
+                      {overviewDisplayTx.length > 0 && (
                         <button type="button" className="panel-footer-link" onClick={() => navigateTo('Transactions')}>
                           Lihat semua transaksi <ChevronRight size={15} aria-hidden="true" />
                         </button>
@@ -1038,13 +1121,19 @@ function App() {
               )}
 
               {activePage === 'Insights' && (
-                <InsightsPage range={range} setRange={setRange} data={data} />
+                <InsightsPage
+                  range={range}
+                  setRange={setRange}
+                  data={data}
+                  onAddTransaction={() => setTxModal({ mode: 'add' })}
+                />
               )}
 
               {activePage === 'Accounts' && (
                 <AccountsPage
                   data={data}
                   onAddAccount={() => setShowAccountModal(true)}
+                  onTransferAccount={(fromId) => setTransferModal({ fromId })}
                   onDeleteAccount={askDeleteAccount}
                   onViewAccountTransactions={(accountId) => navigateTo('Transactions', { accountId })}
                   busyId={busyId}
@@ -1085,6 +1174,7 @@ function App() {
 
       {showGoalModal && (
         <GoalModal
+          accounts={accounts}
           saving={Boolean(busyId)}
           onClose={() => setShowGoalModal(false)}
           onSubmit={(payload) => mutate('/api/goals', 'POST', payload, 'Target baru dibuat.')}
@@ -1094,12 +1184,13 @@ function App() {
       {goalToFund && (
         <GoalContributeModal
           goal={goalToFund}
+          accounts={accounts}
           saving={Boolean(busyId)}
           onClose={() => setGoalToFund(null)}
-          onSubmit={(amount) => mutate(
+          onSubmit={(payload) => mutate(
             `/api/goals/${goalToFund.id}/contribute`,
             'POST',
-            { amount },
+            payload,
             `Dana ditambahkan ke ${goalToFund.name}.`,
           )}
         />
@@ -1110,6 +1201,16 @@ function App() {
           saving={Boolean(busyId)}
           onClose={() => setShowAccountModal(false)}
           onSubmit={(payload) => mutate('/api/accounts', 'POST', payload, 'Akun baru ditambahkan.')}
+        />
+      )}
+
+      {transferModal && (
+        <TransferModal
+          accounts={accounts}
+          initialFromId={transferModal.fromId}
+          saving={Boolean(busyId)}
+          onClose={() => setTransferModal(null)}
+          onSubmit={(payload) => mutate('/api/transfers', 'POST', payload, 'Transfer antar akun berhasil.')}
         />
       )}
 
@@ -1143,6 +1244,36 @@ function Shell({
   mobileMenuTriggerRef, sidebarCollapsed, setSidebarCollapsed, toast, overBudgetCount,
   profileName, username, onOpenSettings, onLogout,
 }) {
+  const sidebarRef = useRef(null);
+
+  useEffect(() => {
+    if (!sidebarOpen || !sidebarRef.current) return undefined;
+    const closeBtn = sidebarRef.current.querySelector('.sidebar-close');
+    if (closeBtn) closeBtn.focus();
+
+    function handleTrapTab(event) {
+      if (event.key !== 'Tab' || !sidebarRef.current) return;
+      const focusables = Array.from(
+        sidebarRef.current.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !sidebarRef.current.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !sidebarRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleTrapTab);
+    return () => document.removeEventListener('keydown', handleTrapTab);
+  }, [sidebarOpen]);
+
   const primaryNav = [
     { id: 'Overview', label: 'Ringkasan', icon: Home },
     { id: 'Transactions', label: 'Transaksi', icon: FileText },
@@ -1159,7 +1290,7 @@ function Shell({
       <a href="#main-content" className="skip-link">
         Lewati ke konten utama
       </a>
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Navigasi utama">
+      <aside ref={sidebarRef} className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Navigasi utama">
         <div className="sidebar-top">
           <button type="button" className="brand" onClick={() => onNavigate('Overview')} aria-label="Beranda Moneta">
             <span className="brand-mark" aria-hidden="true">M</span>
@@ -1269,7 +1400,6 @@ function Shell({
 
       {children}
 
-      {/* Mobile Revolut-style Bottom Tab Bar */}
       <nav className="mobile-bottom-nav" aria-label="Navigasi cepat seluler">
         {primaryNav.map((item) => {
           const Icon = item.icon;
@@ -1298,7 +1428,9 @@ function Shell({
           onClick={() => setSidebarOpen(true)}
           aria-label="Buka menu lainnya"
         >
-          <Menu size={20} aria-hidden="true" />
+          <span className="tab-ico-wrap" aria-hidden="true">
+            <Menu size={20} />
+          </span>
           <span>Lainnya</span>
         </button>
       </nav>
@@ -1315,7 +1447,8 @@ function Shell({
 
 function DashboardSkeleton() {
   return (
-    <div className="skeleton-stage" aria-busy="true" aria-label="Memuat data keuangan">
+    <div className="skeleton-stage" aria-busy="true">
+      <p className="skeleton-status" role="status">Memuat ringkasan keuangan...</p>
       <div className="skeleton-block h-title" />
       <div className="wallet-hero-grid">
         <div className="skeleton-block h-hero" />
@@ -1347,7 +1480,7 @@ function ChartTooltip({ active, payload, label }) {
   );
 }
 
-function SpendingCard({ categoryData, total, hideBalances, onSelectCategory, onSeeDetails }) {
+function SpendingCard({ categoryData, total, hideBalances, onSelectCategory, onSeeDetails, onAddExpense }) {
   return (
     <div className="surface-card chart-panel">
       <div className="panel-head">
@@ -1384,7 +1517,10 @@ function SpendingCard({ categoryData, total, hideBalances, onSelectCategory, onS
         {categoryData.length === 0 && (
           <div className="empty-state compact">
             <strong>Belum ada pengeluaran</strong>
-            <p>Kategori pengeluaran terbesarmu akan tampil di sini.</p>
+            <p>Kategori pengeluaran atau setoran tabunganmu akan tampil di sini.</p>
+            <button type="button" className="secondary-button sm" onClick={onAddExpense}>
+              <Plus size={14} aria-hidden="true" /> Catat pengeluaran
+            </button>
           </div>
         )}
       </div>
@@ -1401,7 +1537,7 @@ function GoalsWidget({ goals, hideBalances, onAdd, onFund, onManage }) {
       <div className="panel-head">
         <div>
           <h2>Kantong target</h2>
-          <p>Klik target untuk menambah dana.</p>
+          <p>Pilih target untuk menambah dana.</p>
         </div>
         <button
           type="button"

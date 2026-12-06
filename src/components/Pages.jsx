@@ -3,12 +3,12 @@ import {
   Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  AlertTriangle, CheckCircle2, Download, Pencil, Plus, Search, Target, Trash2,
+  AlertTriangle, ArrowLeftRight, CheckCircle2, Download, Pencil, Plus, Search, Target, Trash2,
 } from 'lucide-react';
 import { AccountIcon, CategoryIcon } from './CategoryIcon';
 import { PeriodRangePicker } from './PeriodRangePicker';
 import {
-  CATEGORY_COLORS, accountTypeLabel, exportTransactionsCsv, formatMoney,
+  CATEGORY_COLORS, accountTypeLabel, collapseTransferPairs, exportTransactionsCsv, formatMoney,
   groupTransactionsByDate, normalizeAccountType, rangeLabel, shortMonthLabel,
 } from '../utils';
 
@@ -72,13 +72,23 @@ export function TransactionsPage({
     return true;
   }), [transactions, type, category, accountId, query]);
 
-  const grouped = useMemo(() => groupTransactionsByDate(filtered), [filtered]);
+  const displayTransactions = useMemo(() => {
+    if (accountId !== 'all') return filtered;
+    if (type === 'all') return collapseTransferPairs(filtered);
+    return filtered.filter((t) => !t.transfer_group_id || category === 'Transfer');
+  }, [filtered, accountId, type, category]);
+
+  const grouped = useMemo(
+    () => groupTransactionsByDate(displayTransactions, { includeTransfersInNet: accountId !== 'all' }),
+    [displayTransactions, accountId],
+  );
 
   const totals = useMemo(() => {
-    const income = filtered.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const expense = filtered.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const scope = accountId === 'all' ? filtered.filter((t) => !t.transfer_group_id) : filtered;
+    const income = scope.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const expense = scope.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
     return { income, expense, net: income - expense };
-  }, [filtered]);
+  }, [filtered, accountId]);
 
   return (
     <>
@@ -122,7 +132,7 @@ export function TransactionsPage({
         </div>
         <div className="summary-cell">
           <span>Total aktivitas</span>
-          <strong>{filtered.length} transaksi</strong>
+          <strong>{displayTransactions.length} catatan</strong>
         </div>
       </section>
 
@@ -146,6 +156,7 @@ export function TransactionsPage({
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={type === item.id}
                 className={type === item.id ? 'active' : ''}
                 onClick={() => setType(item.id)}
               >
@@ -210,36 +221,49 @@ export function TransactionsPage({
                 </div>
                 <div className="activity-list">
                   {group.items.map((item) => {
+                    const isTransfer = Boolean(item.transfer_group_id || item.isTransferPair);
                     const positive = item.type === 'income';
+                    const subtitleText = item.isTransferPair
+                      ? `Transfer antar akun${item.note ? ` · ${item.note}` : ''}`
+                      : `${item.category} · ${item.account_name || `Akun #${item.account_id}`}${item.note ? ` · ${item.note}` : ''}`;
+                    const amountText = item.isTransferPair
+                      ? formatMoney(item.amount)
+                      : `${positive ? '+' : '-'}${formatMoney(item.amount)}`;
+
+                    const innerContent = (
+                      <>
+                        <CategoryIcon category={item.category} type={item.type} size={17} />
+                        <div className="activity-copy">
+                          <strong>{item.title}</strong>
+                          <span>{subtitleText}</span>
+                        </div>
+                        <strong className={`activity-amount ${item.isTransferPair ? 'transfer' : positive ? 'positive' : ''}`}>
+                          {amountText}
+                        </strong>
+                      </>
+                    );
+
                     return (
                       <div className="activity-row" key={item.id}>
-                        <button
-                          type="button"
-                          className="activity-main"
-                          onClick={() => onEdit(item)}
-                        >
-                          <CategoryIcon category={item.category} type={item.type} size={17} />
-                          <div className="activity-copy">
-                            <strong>{item.title}</strong>
-                            <span>
-                              {item.category} · {item.account_name || `Akun #${item.account_id}`}
-                              {item.note ? ` · ${item.note}` : ''}
-                            </span>
-                          </div>
-                          <strong className={`activity-amount ${positive ? 'positive' : ''}`}>
-                            {positive ? '+' : '-'}{formatMoney(item.amount)}
-                          </strong>
-                        </button>
-                        <div className="row-actions">
-                          <button
-                            type="button"
-                            className="icon-button sm"
-                            onClick={() => onEdit(item)}
-                            aria-label={`Edit ${item.title}`}
-                            title="Edit"
-                          >
-                            <Pencil size={15} aria-hidden="true" />
+                        {isTransfer ? (
+                          <div className="activity-main static">{innerContent}</div>
+                        ) : (
+                          <button type="button" className="activity-main" onClick={() => onEdit(item)}>
+                            {innerContent}
                           </button>
+                        )}
+                        <div className="row-actions">
+                          {!isTransfer && (
+                            <button
+                              type="button"
+                              className="icon-button sm"
+                              onClick={() => onEdit(item)}
+                              aria-label={`Edit ${item.title}`}
+                              title="Edit"
+                            >
+                              <Pencil size={15} aria-hidden="true" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="icon-button sm danger"
@@ -520,7 +544,7 @@ function TrendTooltip({ active, payload, label }) {
   );
 }
 
-export function InsightsPage({ range, setRange, data }) {
+export function InsightsPage({ range, setRange, data, onAddTransaction }) {
   const transactions = data?.transactions || [];
   const budgets = data?.budgets || [];
   const summary = data?.summary || { income: 0, expense: 0, net: 0, savingsRate: 0 };
@@ -532,7 +556,7 @@ export function InsightsPage({ range, setRange, data }) {
   const categoryBreakdown = useMemo(() => {
     const map = {};
     transactions
-      .filter((t) => t.type === 'expense')
+      .filter((t) => t.type === 'expense' && !t.transfer_group_id)
       .forEach((t) => { map[t.category] = (map[t.category] || 0) + t.amount; });
     return Object.entries(map)
       .sort((a, b) => b[1] - a[1])
@@ -550,8 +574,16 @@ export function InsightsPage({ range, setRange, data }) {
   const overBudgets = budgets.filter((b) => b.spent > b.amount);
   const nearBudgets = budgets.filter((b) => b.spent <= b.amount && b.spent / b.amount >= 0.8);
   const savingsTarget = data?.profile?.savingsTarget || 20;
+  const savingAllocation = categoryBreakdown.find((entry) => entry.name === 'Menabung');
 
   const insights = [];
+  if (savingAllocation) {
+    insights.push({
+      tone: 'ok',
+      title: `Alokasi tabungan ${formatMoney(savingAllocation.value)}`,
+      body: `Sebesar ${savingAllocation.pct}% dari pengeluaran periode ini disisihkan ke kantong target.`,
+    });
+  }
   if (summary.savingsRate >= savingsTarget) {
     insights.push({
       tone: 'ok',
@@ -684,7 +716,12 @@ export function InsightsPage({ range, setRange, data }) {
           {categoryBreakdown.length === 0 ? (
             <div className="empty-state compact">
               <strong>Belum ada pengeluaran</strong>
-              <p>Distribusi kategori akan muncul begitu kamu mencatat pengeluaran.</p>
+              <p>Distribusi kategori akan muncul begitu kamu mencatat pengeluaran atau setoran tabungan.</p>
+              {onAddTransaction && (
+                <button type="button" className="primary-button sm" onClick={onAddTransaction}>
+                  <Plus size={15} aria-hidden="true" /> Catat pengeluaran
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -749,7 +786,9 @@ export function InsightsPage({ range, setRange, data }) {
   );
 }
 
-export function AccountsPage({ data, onAddAccount, onDeleteAccount, onViewAccountTransactions, busyId }) {
+export function AccountsPage({
+  data, onAddAccount, onTransferAccount, onDeleteAccount, onViewAccountTransactions, busyId,
+}) {
   const accounts = data?.accounts || [];
   const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
 
@@ -758,11 +797,22 @@ export function AccountsPage({ data, onAddAccount, onDeleteAccount, onViewAccoun
       <PageHeader
         periodText="Dompet & rekening"
         title="Akun Keuangan"
-        subtitle="Pantau saldo setiap rekening bank, e-wallet, dan kas tunai."
+        subtitle="Pantau saldo setiap rekening bank, e-wallet, dan kas tunai serta pindahkan dana antar akun."
         actions={
-          <button type="button" className="primary-button" onClick={onAddAccount}>
-            <Plus size={17} aria-hidden="true" /> Tambah akun
-          </button>
+          <>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onTransferAccount?.(null)}
+              disabled={accounts.length < 2}
+              title={accounts.length < 2 ? 'Minimal 2 akun untuk transfer' : 'Transfer antar dompet atau rekening'}
+            >
+              <ArrowLeftRight size={16} aria-hidden="true" /> Transfer
+            </button>
+            <button type="button" className="primary-button" onClick={onAddAccount}>
+              <Plus size={17} aria-hidden="true" /> Tambah akun
+            </button>
+          </>
         }
       />
 
@@ -777,45 +827,66 @@ export function AccountsPage({ data, onAddAccount, onDeleteAccount, onViewAccoun
         </div>
       </section>
 
-      <section className="card-grid">
-        {accounts.map((acc) => {
-          const norm = normalizeAccountType(acc.type);
-          return (
-            <article className={`wallet-card full type-${norm}`} key={acc.id}>
-              <div className="wallet-card-top">
-                <div className="vault-title">
-                  <AccountIcon type={acc.type} size={18} />
-                  <div>
-                    <h2>{acc.name}</h2>
-                    <span className="wallet-type-label">{accountTypeLabel(acc.type)}</span>
+      {accounts.length === 0 ? (
+        <section className="surface-card empty-state">
+          <strong>Belum ada akun keuangan</strong>
+          <p>Tambahkan rekening bank, e-wallet, atau kas tunai untuk mulai mencatat saldo dan transaksi.</p>
+          <button type="button" className="primary-button" onClick={onAddAccount}>
+            <Plus size={16} aria-hidden="true" /> Tambah akun pertama
+          </button>
+        </section>
+      ) : (
+        <section className="card-grid">
+          {accounts.map((acc) => {
+            const norm = normalizeAccountType(acc.type);
+            return (
+              <article className={`wallet-card full type-${norm}`} key={acc.id}>
+                <div className="wallet-card-top">
+                  <div className="vault-title">
+                    <AccountIcon type={acc.type} size={18} />
+                    <div>
+                      <h2>{acc.name}</h2>
+                      <span className="wallet-type-label">{accountTypeLabel(acc.type)}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-button sm danger"
+                    onClick={() => onDeleteAccount(acc)}
+                    disabled={busyId === `/api/accounts/${acc.id}`}
+                    title="Hapus akun"
+                    aria-label={`Hapus akun ${acc.name}`}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="wallet-card-balance">{formatMoney(acc.balance)}</div>
+                <div className="vault-foot">
+                  <span>Saldo awal: {formatMoney(acc.opening_balance, true)}</span>
+                  <div className="account-card-actions">
+                    {accounts.length >= 2 && (
+                      <button
+                        type="button"
+                        className="text-link sm"
+                        onClick={() => onTransferAccount?.(acc.id)}
+                      >
+                        Transfer
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="text-link sm"
+                      onClick={() => onViewAccountTransactions?.(acc.id)}
+                    >
+                      {acc.transaction_count ?? 0} aktivitas
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="icon-button sm danger"
-                  onClick={() => onDeleteAccount(acc)}
-                  disabled={busyId === `/api/accounts/${acc.id}`}
-                  title="Hapus akun"
-                  aria-label={`Hapus akun ${acc.name}`}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="wallet-card-balance">{formatMoney(acc.balance)}</div>
-              <div className="vault-foot">
-                <span>Saldo awal: {formatMoney(acc.opening_balance, true)}</span>
-                <button
-                  type="button"
-                  className="text-link"
-                  onClick={() => onViewAccountTransactions?.(acc.id)}
-                >
-                  Lihat {acc.transaction_count ?? 0} transaksi
-                </button>
-              </div>
-            </article>
-          );
-        })}
-      </section>
+              </article>
+            );
+          })}
+        </section>
+      )}
     </>
   );
 }

@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   category TEXT NOT NULL,
   account_id INTEGER NOT NULL REFERENCES accounts(id),
   date TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT ''
+  note TEXT NOT NULL DEFAULT '',
+  transfer_group_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS budgets (
