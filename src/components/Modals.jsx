@@ -774,20 +774,9 @@ export function TransferModal({ accounts = [], initialFromId = null, onClose, on
           />
         </label>
 
-        {fromAcc && toAcc && (
-          <div className={`transfer-preview-grid ${insufficient || sameAccount ? 'is-invalid' : ''}`}>
-            <div>
-              <span>{fromAcc.name} setelah transfer</span>
-              <strong className={insufficient ? 'tone-danger' : ''}>
-                {formatMoney(hasValidPositive ? fromAcc.balance - parsedAmount : fromAcc.balance)}
-              </strong>
-            </div>
-            <div>
-              <span>{toAcc.name} setelah transfer</span>
-              <strong className="tone-green">
-                {formatMoney(hasValidPositive ? toAcc.balance + parsedAmount : toAcc.balance)}
-              </strong>
-            </div>
+        {insufficient && !error && fromAcc && (
+          <div className="form-error" role="alert">
+            Saldo akun {fromAcc.name} tidak mencukupi ({formatMoney(fromAcc.balance)}).
           </div>
         )}
 
