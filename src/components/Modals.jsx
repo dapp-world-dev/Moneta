@@ -7,6 +7,7 @@ import {
   THEMES,
   formatMoney,
   formatThousands,
+  isSavingsBudgetCategory,
   parseThousands,
   todayIso,
 } from '../utils';
@@ -229,13 +230,14 @@ export function BudgetModal({ onClose, onSubmit, existingCategories = [], initia
   const [category, setCategory] = useState(initial?.category || availableCategories[0] || 'Lainnya');
   const [amount, setAmount] = useState(initial?.amount ? formatThousands(initial.amount) : '');
   const [error, setError] = useState('');
+  const isSavings = isSavingsBudgetCategory(category);
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError('');
     const amountNum = parseThousands(amount);
     if (!Number.isSafeInteger(amountNum) || amountNum <= 0) {
-      setError('Batas anggaran harus lebih dari 0.');
+      setError(isSavings ? 'Target alokasi menabung harus lebih dari 0.' : 'Batas anggaran harus lebih dari 0.');
       return;
     }
     const ok = await onSubmit(isEdit ? { amount: amountNum } : { category: category.trim(), amount: amountNum });
@@ -247,8 +249,12 @@ export function BudgetModal({ onClose, onSubmit, existingCategories = [], initia
       <form ref={modalRef} className="modal" onSubmit={handleSubmit} role="dialog" aria-modal="true" aria-labelledby="budget-modal-title">
         <div className="modal-head">
           <div>
-            <span className="modal-kicker">Anggaran periode</span>
-            <h2 id="budget-modal-title">{isEdit ? `Ubah batas ${initial.category}` : 'Tambah anggaran'}</h2>
+            <span className="modal-kicker">{isSavings ? 'Alokasi tabungan periode' : 'Anggaran periode'}</span>
+            <h2 id="budget-modal-title">
+              {isEdit
+                ? (isSavings ? `Ubah target ${initial.category}` : `Ubah batas ${initial.category}`)
+                : (isSavings ? 'Tambah target menabung' : 'Tambah anggaran')}
+            </h2>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Tutup dialog">
             <X size={18} aria-hidden="true" />
@@ -257,7 +263,7 @@ export function BudgetModal({ onClose, onSubmit, existingCategories = [], initia
         {error && <div className="form-error" role="alert">{error}</div>}
         {!isEdit && (
           <label>
-            Kategori pengeluaran
+            Kategori
             {availableCategories.length > 0 ? (
               <select value={category} onChange={(e) => setCategory(e.target.value)}>
                 {availableCategories.map((cat) => (
@@ -275,7 +281,7 @@ export function BudgetModal({ onClose, onSubmit, existingCategories = [], initia
           </label>
         )}
         <label>
-          Batas anggaran (IDR)
+          {isSavings ? 'Target alokasi menabung (IDR)' : 'Batas anggaran (IDR)'}
           <CurrencyInput
             required
             value={amount}
@@ -287,7 +293,7 @@ export function BudgetModal({ onClose, onSubmit, existingCategories = [], initia
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>Batal</button>
           <button type="submit" className="primary-button" disabled={saving}>
-            {saving ? 'Menyimpan...' : 'Simpan anggaran'}
+            {saving ? 'Menyimpan...' : isSavings ? 'Simpan target' : 'Simpan anggaran'}
           </button>
         </div>
       </form>

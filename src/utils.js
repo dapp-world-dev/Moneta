@@ -57,6 +57,11 @@ export const THEMES = [
   { id: 'lavender', name: 'Lavender', desc: 'Ungu pastel elegan', swatches: ['#ffffff', '#f5f3ff', '#6d28d9'] },
 ];
 
+export function isSavingsBudgetCategory(category) {
+  const norm = String(category ?? '').trim().toLowerCase();
+  return norm === 'menabung' || norm === 'tabungan';
+}
+
 export function formatMoney(value, short = false, signed = false) {
   const num = Number(value) || 0;
   const prefix = num < 0 ? '-' : signed && num > 0 ? '+' : '';

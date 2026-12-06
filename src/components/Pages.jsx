@@ -9,7 +9,7 @@ import { AccountIcon, CategoryIcon } from './CategoryIcon';
 import { PeriodRangePicker } from './PeriodRangePicker';
 import {
   CATEGORY_COLORS, accountTypeLabel, collapseTransferPairs, exportTransactionsCsv, formatMoney,
-  groupTransactionsByDate, normalizeAccountType, rangeLabel, shortMonthLabel,
+  groupTransactionsByDate, isSavingsBudgetCategory, normalizeAccountType, rangeLabel, shortMonthLabel,
 } from '../utils';
 
 function PageHeader({ periodText, title, subtitle, range, setRange, actions }) {
@@ -292,18 +292,29 @@ export function BudgetsPage({
   range, setRange, data, onAddBudget, onEditBudget, onDeleteBudget, busyId,
 }) {
   const budgets = data?.budgets || [];
-  const totalBudget = budgets.reduce((sum, b) => sum + b.amount, 0);
-  const totalSpent = budgets.reduce((sum, b) => sum + b.spent, 0);
-  const remaining = totalBudget - totalSpent;
-  const overallPct = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
-  const overCount = budgets.filter((b) => b.spent > b.amount).length;
+  const spendingBudgets = budgets.filter((b) => !isSavingsBudgetCategory(b.category));
+  const savingsBudgets = budgets.filter((b) => isSavingsBudgetCategory(b.category));
+
+  const spendBudgetTotal = spendingBudgets.reduce((sum, b) => sum + b.amount, 0);
+  const spendUsedTotal = spendingBudgets.reduce((sum, b) => sum + b.spent, 0);
+  const spendRemaining = spendBudgetTotal - spendUsedTotal;
+  const spendPct = spendBudgetTotal > 0 ? Math.round((spendUsedTotal / spendBudgetTotal) * 100) : 0;
+  const overCount = spendingBudgets.filter((b) => b.spent > b.amount).length;
+
+  const saveTarget = savingsBudgets.reduce((sum, b) => sum + b.amount, 0);
+  const saveCollected = savingsBudgets.reduce((sum, b) => sum + b.spent, 0);
+  const saveDiff = saveTarget - saveCollected;
+  const savePct = saveTarget > 0 ? Math.round((saveCollected / saveTarget) * 100) : 0;
+
+  const hasSpending = spendingBudgets.length > 0;
+  const hasSavings = savingsBudgets.length > 0;
 
   return (
     <>
       <PageHeader
         periodText={rangeLabel(range.from, range.to)}
         title="Anggaran"
-        subtitle="Tetapkan batas pengeluaran per kategori agar saldo tetap aman."
+        subtitle="Kelola batas pengeluaran konsumtif dan target alokasi menabung setiap periode."
         range={range}
         setRange={setRange}
         actions={
@@ -314,32 +325,92 @@ export function BudgetsPage({
       />
 
       <section className="summary-bar" aria-label="Ringkasan anggaran">
-        <div className="summary-cell">
-          <span>Total anggaran</span>
-          <strong>{formatMoney(totalBudget)}</strong>
-        </div>
-        <div className="summary-cell">
-          <span>Terpakai</span>
-          <strong className={overallPct > 100 ? 'tone-danger' : ''}>{formatMoney(totalSpent)}</strong>
-        </div>
-        <div className="summary-cell">
-          <span>Sisa batas</span>
-          <strong className={remaining < 0 ? 'tone-danger' : 'tone-green'}>
-            {formatMoney(remaining, false, true)}
-          </strong>
-        </div>
-        <div className="summary-cell">
-          <span>Status</span>
-          <strong className={overCount > 0 ? 'tone-danger' : 'tone-green'}>
-            {overCount > 0 ? `${overCount} melebihi batas` : `${overallPct}% terpakai`}
-          </strong>
-        </div>
+        {hasSavings && !hasSpending ? (
+          <>
+            <div className="summary-cell">
+              <span>Target menabung</span>
+              <strong>{formatMoney(saveTarget)}</strong>
+            </div>
+            <div className="summary-cell">
+              <span>Terkumpul</span>
+              <strong className="tone-green">{formatMoney(saveCollected)}</strong>
+            </div>
+            <div className="summary-cell">
+              <span>{saveDiff < 0 ? 'Surplus tabungan' : 'Sisa target'}</span>
+              <strong className={saveDiff <= 0 ? 'tone-green' : ''}>
+                {saveDiff < 0 ? formatMoney(Math.abs(saveDiff), false, true) : formatMoney(saveDiff)}
+              </strong>
+            </div>
+            <div className="summary-cell">
+              <span>Status</span>
+              <strong className="tone-green">
+                {saveCollected >= saveTarget ? 'Target tercapai' : `${savePct}% terkumpul`}
+              </strong>
+            </div>
+          </>
+        ) : hasSavings && hasSpending ? (
+          <>
+            <div className="summary-cell">
+              <span>Anggaran pengeluaran</span>
+              <strong>{formatMoney(spendBudgetTotal)}</strong>
+              <small>Terpakai {formatMoney(spendUsedTotal, true)} ({spendPct}%)</small>
+            </div>
+            <div className="summary-cell">
+              <span>Sisa batas belanja</span>
+              <strong className={spendRemaining < 0 ? 'tone-danger' : 'tone-green'}>
+                {formatMoney(spendRemaining, false, true)}
+              </strong>
+              <small>{overCount > 0 ? `${overCount} kategori lewat batas` : 'Pengeluaran terkendali'}</small>
+            </div>
+            <div className="summary-cell">
+              <span>Alokasi menabung</span>
+              <strong className="tone-green">{formatMoney(saveCollected)}</strong>
+              <small>Dari target {formatMoney(saveTarget, true)}</small>
+            </div>
+            <div className="summary-cell">
+              <span>Status menabung</span>
+              <strong className="tone-green">
+                {saveCollected >= saveTarget ? 'Tercapai' : `${savePct}% terkumpul`}
+              </strong>
+              <small>
+                {saveDiff < 0
+                  ? `Surplus +${formatMoney(Math.abs(saveDiff), true)}`
+                  : saveDiff === 0
+                    ? 'Sesuai target'
+                    : `Kurang ${formatMoney(saveDiff, true)}`}
+              </small>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="summary-cell">
+              <span>Total anggaran</span>
+              <strong>{formatMoney(spendBudgetTotal)}</strong>
+            </div>
+            <div className="summary-cell">
+              <span>Terpakai</span>
+              <strong className={spendPct > 100 ? 'tone-danger' : ''}>{formatMoney(spendUsedTotal)}</strong>
+            </div>
+            <div className="summary-cell">
+              <span>Sisa batas</span>
+              <strong className={spendRemaining < 0 ? 'tone-danger' : 'tone-green'}>
+                {formatMoney(spendRemaining, false, true)}
+              </strong>
+            </div>
+            <div className="summary-cell">
+              <span>Status</span>
+              <strong className={overCount > 0 ? 'tone-danger' : 'tone-green'}>
+                {overCount > 0 ? `${overCount} melebihi batas` : `${spendPct}% terpakai`}
+              </strong>
+            </div>
+          </>
+        )}
       </section>
 
       {budgets.length === 0 ? (
         <section className="surface-card empty-state">
-          <strong>Belum ada batas anggaran</strong>
-          <p>Buat anggaran untuk kategori utama seperti Makanan atau Tagihan agar pengeluaran lebih terkontrol.</p>
+          <strong>Belum ada anggaran</strong>
+          <p>Buat batas pengeluaran seperti Makanan dan Tagihan, atau tetapkan target alokasi Menabung.</p>
           <button type="button" className="primary-button" onClick={onAddBudget}>
             <Plus size={16} aria-hidden="true" /> Buat anggaran pertama
           </button>
@@ -347,12 +418,26 @@ export function BudgetsPage({
       ) : (
         <section className="card-grid">
           {budgets.map((budget) => {
+            const isSavings = isSavingsBudgetCategory(budget.category);
             const pct = budget.amount > 0 ? Math.round((budget.spent / budget.amount) * 100) : 0;
-            const isOver = budget.spent > budget.amount;
-            const isWarn = !isOver && pct >= 80;
-            const statusClass = isOver ? 'danger' : isWarn ? 'warn' : 'ok';
-            const statusLabel = isOver ? 'Melebihi batas' : isWarn ? 'Hampir habis' : 'Terkendali';
             const diff = budget.amount - budget.spent;
+
+            let statusClass = 'ok';
+            let statusLabel = 'Terkendali';
+            if (isSavings) {
+              if (budget.spent >= budget.amount) {
+                statusClass = 'ok';
+                statusLabel = 'Target tercapai';
+              } else {
+                statusClass = 'neutral';
+                statusLabel = budget.spent > 0 ? 'Berjalan' : 'Belum diisi';
+              }
+            } else {
+              const isOver = budget.spent > budget.amount;
+              const isWarn = !isOver && pct >= 80;
+              statusClass = isOver ? 'danger' : isWarn ? 'warn' : 'ok';
+              statusLabel = isOver ? 'Melebihi batas' : isWarn ? 'Hampir habis' : 'Terkendali';
+            }
 
             return (
               <article className="vault-card" key={budget.id}>
@@ -369,8 +454,8 @@ export function BudgetsPage({
                       type="button"
                       className="icon-button sm"
                       onClick={() => onEditBudget(budget)}
-                      title="Ubah batas"
-                      aria-label={`Ubah batas ${budget.category}`}
+                      title={isSavings ? 'Ubah target' : 'Ubah batas'}
+                      aria-label={isSavings ? `Ubah target ${budget.category}` : `Ubah batas ${budget.category}`}
                     >
                       <Pencil size={15} aria-hidden="true" />
                     </button>
@@ -379,8 +464,8 @@ export function BudgetsPage({
                       className="icon-button sm danger"
                       onClick={() => onDeleteBudget(budget)}
                       disabled={busyId === `/api/budgets/${budget.id}`}
-                      title="Hapus anggaran"
-                      aria-label={`Hapus anggaran ${budget.category}`}
+                      title={isSavings ? 'Hapus target' : 'Hapus anggaran'}
+                      aria-label={isSavings ? `Hapus target ${budget.category}` : `Hapus anggaran ${budget.category}`}
                     >
                       <Trash2 size={15} aria-hidden="true" />
                     </button>
@@ -389,27 +474,37 @@ export function BudgetsPage({
 
                 <div className="vault-numbers">
                   <div>
-                    <span>Terpakai</span>
-                    <strong>{formatMoney(budget.spent)}</strong>
+                    <span>{isSavings ? 'Terkumpul' : 'Terpakai'}</span>
+                    <strong className={isSavings ? 'tone-green' : ''}>{formatMoney(budget.spent)}</strong>
                   </div>
                   <div className="align-right">
-                    <span>Batas</span>
+                    <span>{isSavings ? 'Target' : 'Batas'}</span>
                     <strong>{formatMoney(budget.amount)}</strong>
                   </div>
                 </div>
 
                 <div className="progress-track">
                   <span
-                    className={`progress-fill ${statusClass}`}
+                    className={`progress-fill ${isSavings ? 'ok' : statusClass}`}
                     style={{ width: `${Math.min(100, pct)}%` }}
                   />
                 </div>
 
                 <div className="vault-foot">
-                  <span>{pct}% terpakai</span>
-                  <b className={diff < 0 ? 'tone-danger' : ''}>
-                    {diff < 0 ? `Lebih ${formatMoney(Math.abs(diff))}` : `Sisa ${formatMoney(diff)}`}
-                  </b>
+                  <span>{isSavings ? `${pct}% terkumpul` : `${pct}% terpakai`}</span>
+                  {isSavings ? (
+                    <b className={diff <= 0 ? 'tone-green' : ''}>
+                      {diff < 0
+                        ? `Surplus +${formatMoney(Math.abs(diff))}`
+                        : diff === 0
+                          ? 'Target terpenuhi'
+                          : `Kurang ${formatMoney(diff)}`}
+                    </b>
+                  ) : (
+                    <b className={diff < 0 ? 'tone-danger' : ''}>
+                      {diff < 0 ? `Lebih ${formatMoney(Math.abs(diff))}` : `Sisa ${formatMoney(diff)}`}
+                    </b>
+                  )}
                 </div>
               </article>
             );
@@ -571,8 +666,9 @@ export function InsightsPage({ range, setRange, data, onAddTransaction }) {
   const elapsedDays = data?.period?.days || 1;
   const dailyBurn = Math.round(summary.expense / elapsedDays);
 
-  const overBudgets = budgets.filter((b) => b.spent > b.amount);
-  const nearBudgets = budgets.filter((b) => b.spent <= b.amount && b.spent / b.amount >= 0.8);
+  const spendingBudgets = budgets.filter((b) => !isSavingsBudgetCategory(b.category));
+  const overBudgets = spendingBudgets.filter((b) => b.spent > b.amount);
+  const nearBudgets = spendingBudgets.filter((b) => b.spent <= b.amount && b.spent / b.amount >= 0.8);
   const savingsTarget = data?.profile?.savingsTarget || 20;
   const savingAllocation = categoryBreakdown.find((entry) => entry.name === 'Menabung');
 
@@ -609,11 +705,11 @@ export function InsightsPage({ range, setRange, data, onAddTransaction }) {
       title: `${nearBudgets.length} kategori mendekati batas`,
       body: `Kategori ${nearBudgets.map((b) => b.category).join(', ')} sudah terpakai di atas 80%.`,
     });
-  } else if (budgets.length > 0) {
+  } else if (spendingBudgets.length > 0) {
     insights.push({
       tone: 'ok',
       title: 'Semua anggaran masih terkendali',
-      body: 'Belum ada kategori pengeluaran yang melampaui 80% batas anggaran.',
+      body: 'Belum ada kategori pengeluaran konsumtif yang melampaui 80% batas anggaran.',
     });
   }
   if (summary.expenseChangePct !== null && summary.expenseChangePct !== undefined) {

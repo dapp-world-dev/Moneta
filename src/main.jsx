@@ -20,7 +20,7 @@ import { PeriodRangePicker } from './components/PeriodRangePicker';
 import {
   THEMES, accountTypeLabel, buildRangeChartData, collapseTransferPairs, currentMonthRange,
   exportTransactionsCsv, formatMoney, greetingForNow, groupTransactionsByDate,
-  normalizeAccountType, rangeLabel, shortMonthLabel,
+  isSavingsBudgetCategory, normalizeAccountType, rangeLabel, shortMonthLabel,
 } from './utils';
 import './styles.css';
 
@@ -262,11 +262,19 @@ function App() {
   }
 
   function askDeleteBudget(budget) {
+    const isSavings = isSavingsBudgetCategory(budget.category);
     setConfirmDelete({
-      title: 'Hapus anggaran kategori?',
-      message: 'Batas pemantauan anggaran untuk kategori ini akan dihapus. Transaksi kamu tetap aman.',
-      detail: `${budget.category} · Batas ${formatMoney(budget.amount)}`,
-      onConfirm: () => mutate(`/api/budgets/${budget.id}`, 'DELETE', null, 'Anggaran dihapus.'),
+      title: isSavings ? 'Hapus target menabung?' : 'Hapus anggaran kategori?',
+      message: isSavings
+        ? 'Target alokasi menabung periode ini akan dihapus. Transaksi kamu tetap aman.'
+        : 'Batas pemantauan anggaran untuk kategori ini akan dihapus. Transaksi kamu tetap aman.',
+      detail: `${budget.category} · ${isSavings ? 'Target' : 'Batas'} ${formatMoney(budget.amount)}`,
+      onConfirm: () => mutate(
+        `/api/budgets/${budget.id}`,
+        'DELETE',
+        null,
+        isSavings ? 'Target menabung dihapus.' : 'Anggaran dihapus.',
+      ),
     });
   }
 
@@ -311,12 +319,24 @@ function App() {
     ? null
     : accounts.find((a) => String(a.id) === String(heroAccountId)) || null;
   const displayedHeroBalance = selectedHeroAccount ? selectedHeroAccount.balance : totalBalance;
-  const overBudgetCount = budgets.filter((b) => b.spent > b.amount).length;
+  const overBudgetCount = budgets.filter((b) => !isSavingsBudgetCategory(b.category) && b.spent > b.amount).length;
 
   const notifications = useMemo(() => {
     const items = [];
     budgets.forEach((b) => {
       const pct = b.amount > 0 ? Math.round((b.spent / b.amount) * 100) : 0;
+      if (isSavingsBudgetCategory(b.category)) {
+        if (b.spent >= b.amount) {
+          items.push({
+            id: `budget-save-done-${b.id}`,
+            tone: 'ok',
+            title: `Target ${b.category.toLowerCase()} tercapai (${pct}%)`,
+            detail: `Terkumpul ${formatMoney(b.spent, true)} dari target ${formatMoney(b.amount, true)}.`,
+            page: 'Budgets',
+          });
+        }
+        return;
+      }
       if (b.spent > b.amount) {
         items.push({
           id: `budget-over-${b.id}`,
